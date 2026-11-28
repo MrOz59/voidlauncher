@@ -862,15 +862,12 @@ export default function LibraryTab() {
               // Force refresh schema if needed
               if (!achievements.schemaRefreshedOnce && (!hasMeaningfulName || !hasMeaningfulDesc) && achievements.modalGameUrl) {
                 achievements.setSchemaRefreshedOnce(true)
-                void window.electronAPI.forceRefreshAchievementSchema(achievements.modalGameUrl).then(() => {
-                  void achievements.loadAchievementsForGameUrl(achievements.modalGameUrl!)
-                })
+                void achievements.loadAchievementsForGameUrl(achievements.modalGameUrl, true)
               }
             }}
             onForceRefreshSchema={async () => {
               if (!achievements.modalGameUrl) return
-              await window.electronAPI.forceRefreshAchievementSchema(achievements.modalGameUrl)
-              await achievements.loadAchievementsForGameUrl(achievements.modalGameUrl)
+              await achievements.loadAchievementsForGameUrl(achievements.modalGameUrl, true)
             }}
           />
 
