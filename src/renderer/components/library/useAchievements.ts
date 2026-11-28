@@ -45,6 +45,8 @@ export function useAchievements() {
   // Progress cache by game
   const [progressByGameUrl, setProgressByGameUrl] = useState<Record<string, AchievementProgress>>({})
   const achvRefreshTimersRef = useRef<Map<string, ReturnType<typeof setTimeout>>>(new Map())
+  const activeGameRef = useRef<string | null>(null)
+  const requestIdRef = useRef(0)
 
   const updateProgress = useCallback((gameUrl: string, items: any[]) => {
     const url = String(gameUrl || '').trim()
@@ -61,15 +63,17 @@ export function useAchievements() {
     })
   }, [])
 
-  const loadAchievementsForGameUrl = useCallback(async (gameUrl: string) => {
+  const loadAchievementsForGameUrl = useCallback(async (gameUrl: string, forceRefresh = false) => {
+    if (activeGameRef.current !== gameUrl) return
+    const requestId = ++requestIdRef.current
+    const current = () => activeGameRef.current === gameUrl && requestIdRef.current === requestId
     setModalLoading(true)
     setModalError(null)
     try {
-      const res: any = await window.electronAPI.getGameAchievements(gameUrl)
+      const res: any = await window.electronAPI.getGameAchievements(gameUrl, forceRefresh)
+      if (!current()) return
       if (!res?.success) {
         setModalError(res?.error || t('library.achievements.loadFailed'))
-        setModalSources([])
-        setModalItems([])
         return
       }
       setModalSources(Array.isArray(res.sources) ? res.sources : [])
@@ -77,15 +81,15 @@ export function useAchievements() {
       setModalItems(items)
       updateProgress(gameUrl, items)
     } catch (e: any) {
-      setModalError(e?.message || t('library.achievements.loadFailed'))
-      setModalSources([])
-      setModalItems([])
+      if (current()) setModalError(e?.message || t('library.achievements.loadFailed'))
     } finally {
-      setModalLoading(false)
+      if (current()) setModalLoading(false)
     }
   }, [updateProgress, t])
 
   const closeModal = useCallback(() => {
+    activeGameRef.current = null
+    ++requestIdRef.current
     setModalGameUrl(null)
     setModalTitle('')
     setModalLoading(false)
@@ -97,6 +101,10 @@ export function useAchievements() {
   }, [])
 
   const openModal = useCallback((gameUrl: string, gameTitle: string) => {
+    activeGameRef.current = gameUrl
+    setModalSources([])
+    setModalItems([])
+    setModalError(null)
     setModalGameUrl(gameUrl)
     setModalTitle(gameTitle || t('library.cloudSaves.gameFallback'))
     setRevealedHiddenIds({})
@@ -144,12 +152,12 @@ export function useAchievements() {
       const t = setTimeout(async () => {
         achvRefreshTimersRef.current.delete(gameUrl)
         try {
-          const res: any = await api.getGameAchievements(gameUrl)
-          if (res?.success && Array.isArray(res.achievements)) {
-            updateProgress(gameUrl, res.achievements)
-            // If modal is open for this game, update list too
-            if (modalGameUrl === gameUrl) {
-              setModalItems(res.achievements)
+          if (activeGameRef.current === gameUrl) {
+            await loadAchievementsForGameUrl(gameUrl)
+          } else {
+            const res: any = await api.getGameAchievements(gameUrl)
+            if (res?.success && Array.isArray(res.achievements) && activeGameRef.current !== gameUrl) {
+              updateProgress(gameUrl, res.achievements)
             }
           }
         } catch {
@@ -166,7 +174,7 @@ export function useAchievements() {
       }
       achvRefreshTimersRef.current.clear()
     }
-  }, [modalGameUrl, updateProgress])
+  }, [loadAchievementsForGameUrl, updateProgress])
 
   return {
     // Modal state
