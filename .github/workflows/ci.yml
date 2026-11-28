@@ -29,6 +29,8 @@ jobs:
       # cx_Freeze/patchelf agent packaging step (tested by release workflows).
       - run: npm run build:app
       - run: npm run typecheck
+      - name: Steam achievement regression tests
+        run: node --test scripts/test-achievements.js
       - name: Verify platform-specific Legendary packaging
         run: node --test scripts/test-platform-tools.js
       - name: Install integrity regression tests
@@ -57,6 +59,8 @@ jobs:
       - run: npm ci
       - run: npm run build:app
       - run: npm run typecheck
+      - name: Steam achievement regression tests
+        run: node --test scripts/test-achievements.js
       - name: Verify Windows Legendary exclusion
         run: node --test scripts/test-platform-tools.js
       - name: Check Legendary fetch is a no-op on Windows
