@@ -376,6 +376,8 @@
   "library.achievements.editSchema": "Create or edit schema",
   "library.achievements.removeSchema": "Remove imported schema",
   "library.achievements.remove": "Remove",
+  "library.achievements.incompleteSchema": "The full achievement list could not be verified. Showing available data.",
+  "library.achievements.providerUnavailable": "Steam or another achievement provider may be unavailable",
   "library.achievements.loading": "Loading...",
   "library.achievements.empty": "No achievements found.",
   "library.achievements.possibleCauses": "Possible causes:",
