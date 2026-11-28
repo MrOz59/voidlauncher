@@ -2,6 +2,9 @@ import fs from 'fs'
 import path from 'path'
 import crypto from 'crypto'
 import { app } from 'electron'
+import { cleanStoreTitle } from '../store/title'
+
+const pendingLookups = new Map<string, Promise<string | null>>()
 
 type CacheFile = {
   version: 1
@@ -36,7 +39,13 @@ function safeReadJson(filePath: string): any | null {
 function safeWriteJson(filePath: string, value: any) {
   try {
     fs.mkdirSync(path.dirname(filePath), { recursive: true })
-    fs.writeFileSync(filePath, JSON.stringify(value, null, 2))
+    const tmp = `${filePath}.${crypto.randomUUID()}.tmp`
+    try {
+      fs.writeFileSync(tmp, JSON.stringify(value, null, 2))
+      fs.renameSync(tmp, filePath)
+    } finally {
+      fs.rmSync(tmp, { force: true })
+    }
   } catch {
     // ignore
   }
@@ -45,9 +54,11 @@ function safeWriteJson(filePath: string, value: any) {
 function normalizeTitle(title: string): string {
   return String(title || '')
     .toLowerCase()
+    .normalize('NFKD')
+    .replace(/\p{M}/gu, '')
     .replace(/[®™]/g, '')
     .replace(/\([^)]*\)/g, ' ')
-    .replace(/[^a-z0-9]+/g, ' ')
+    .replace(/[^\p{L}\p{N}]+/gu, ' ')
     .replace(/\s+/g, ' ')
     .trim()
 }
@@ -115,78 +126,84 @@ function cacheKeyForGameUrl(gameUrl: string): string {
   return `sha1:${crypto.createHash('sha1').update(u).digest('hex')}`
 }
 
-export async function resolveSteamAppIdByTitle(opts: {
+type ResolveOptions = {
   gameUrl: string
   title?: string | null
   maxAgeMs?: number
-}): Promise<string | null> {
-  const title = String(opts.title || '').trim()
-  if (!title) return null
+  forceRefresh?: boolean
+}
 
-  const maxAgeMs = typeof opts.maxAgeMs === 'number' ? opts.maxAgeMs : 30 * 24 * 60 * 60 * 1000
-
+export async function resolveSteamAppIdByTitle(opts: ResolveOptions): Promise<string | null> {
+  const original = String(opts.title || '').trim()
+  const title = cleanStoreTitle(original)
   const key = cacheKeyForGameUrl(opts.gameUrl)
-  if (!key) return null
-
-  const cache = loadCache()
-  const entry = cache.byGameUrl[key] || {}
-  const now = Date.now()
-
+  if (!title || !key) return null
   const titleNorm = normalizeTitle(title)
-
-  // Use cached success if still fresh and same title
-  if (entry.steamAppId && entry.resolvedAt && now - entry.resolvedAt < maxAgeMs && entry.titleNorm === titleNorm) {
-    return String(entry.steamAppId)
-  }
-
-  // Avoid hammering when we already failed recently for this title
-  if (entry.notFoundAt && now - entry.notFoundAt < 7 * 24 * 60 * 60 * 1000 && entry.titleNorm === titleNorm) {
-    return null
-  }
-
-  const url = `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(title)}&l=english&cc=us`
-
-  let json: any = null
+  const lookupKey = JSON.stringify([key, titleNorm])
+  const pending = pendingLookups.get(lookupKey)
+  if (pending) return pending
+  const work = resolveTitle(opts, key, title, original, titleNorm)
+  pendingLookups.set(lookupKey, work)
   try {
-    const controller = new AbortController()
-    const timeout = setTimeout(() => controller.abort(), 8000)
+    return await work
+  } finally {
+    if (pendingLookups.get(lookupKey) === work) pendingLookups.delete(lookupKey)
+  }
+}
+
+async function resolveTitle(opts: ResolveOptions, key: string, title: string, original: string, titleNorm: string): Promise<string | null> {
+  const maxAgeMs = opts.maxAgeMs ?? 30 * 24 * 60 * 60 * 1000
+  const entry = loadCache().byGameUrl[key] || {}
+  const now = Date.now()
+  const stale = entry.titleNorm === titleNorm && /^[1-9]\d{0,9}$/.test(entry.steamAppId || '') ? entry.steamAppId! : null
+  if (!opts.forceRefresh) {
+    if (stale && entry.resolvedAt && now - entry.resolvedAt < maxAgeMs) return stale
+    if (entry.titleNorm === titleNorm && entry.notFoundAt && now - entry.notFoundAt < 10 * 60 * 1000) return stale
+  }
+  let hadValidResponse = false
+  for (const query of [...new Set([title, original])]) {
     try {
-      const res = await fetch(url, { signal: controller.signal })
-      if (!res.ok) throw new Error(`Steam storesearch HTTP ${res.status}`)
-      json = await res.json()
-    } finally {
-      clearTimeout(timeout)
+      const url = `https://store.steampowered.com/api/storesearch/?term=${encodeURIComponent(query)}&l=english&cc=us`
+      const res = await fetch(url, { signal: AbortSignal.timeout(8000) })
+      if (!res.ok) {
+        console.warn(`[SteamAppId] storesearch HTTP ${res.status}`)
+        continue
+      }
+      const json: any = await res.json()
+      if (!Array.isArray(json?.items)) {
+        console.warn('[SteamAppId] Unexpected storesearch response')
+        continue
+      }
+      hadValidResponse = true
+      const scored = json.items
+        .filter((it: any) => it && (it.type === 'app' || !it.type) && /^[1-9]\d{0,9}$/.test(String(it.id)) && (it.name || it.title))
+        .map((it: any) => {
+          const name = String(it.name || it.title || '').trim()
+          return { id: String(it.id), name, score: scoreTitleMatch(query, name) }
+        })
+        .sort((a: { score: number }, b: { score: number }) => b.score - a.score)
+      const best = scored[0]
+      const second = scored[1]
+      // Do not guess between similarly named editions or sequels.
+      const ok = best && best.score >= 0.88 &&
+        (!second || best.score - second.score >= 0.08 ||
+          (normalizeTitle(best.name) === normalizeTitle(query) && normalizeTitle(second.name) !== normalizeTitle(query)))
+      if (!ok) continue
+      const latest = loadCache()
+      latest.byGameUrl[key] = { titleNorm, steamAppId: best.id, resolvedAt: Date.now() }
+      saveCache(latest)
+      return best.id
+    } catch (err) {
+      console.warn('[SteamAppId] Lookup failed:', err instanceof Error ? err.name : 'request failed')
     }
-  } catch {
-    return null
   }
-
-  const items = Array.isArray(json?.items) ? json.items : []
-  const scored = items
-    .filter((it: any) => it && (it.type === 'app' || !it.type) && typeof it.id === 'number' && (it.name || it.title))
-    .map((it: any) => {
-      const name = String(it.name || it.title || '').trim()
-      return { id: String(it.id), name, score: scoreTitleMatch(title, name) }
-    })
-    .sort((a: { score: number }, b: { score: number }) => b.score - a.score)
-
-  const best = scored[0]
-  const second = scored[1]
-
-  // Conservative acceptance: high score, or clear winner.
-  const ok =
-    !!best &&
-    ((best.score >= 0.88 && best.score >= (second?.score || 0) + 0.08) ||
-      best.score >= 0.93 ||
-      normalizeTitle(best.name) === titleNorm)
-
-  if (!ok) {
-    cache.byGameUrl[key] = { titleNorm, notFoundAt: now }
-    saveCache(cache)
-    return null
+  // Only a valid search response can establish a negative cache entry.
+  if (hadValidResponse && !stale) {
+    const latest = loadCache()
+    if (!latest.byGameUrl[key]?.steamAppId || latest.byGameUrl[key]?.titleNorm !== titleNorm) {
+      latest.byGameUrl[key] = { titleNorm, notFoundAt: Date.now() }
+      saveCache(latest)
+    }
   }
-
-  cache.byGameUrl[key] = { titleNorm, steamAppId: best.id, resolvedAt: now }
-  saveCache(cache)
-  return best.id
+  return stale
 }
