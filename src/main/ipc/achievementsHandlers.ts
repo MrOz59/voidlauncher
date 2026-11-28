@@ -81,7 +81,7 @@ export const registerAchievementsHandlers: IpcHandlerRegistrar = (ctx: IpcContex
     }
   })
 
-  ipcMain.handle('achievements-get', async (_event, gameUrl: string) => {
+  const loadAchievements = async (gameUrl: string, forceRefresh = false) => {
     try {
       const url = String(gameUrl || '').trim()
       if (!url) return { success: false, error: 'gameUrl ausente', errorCode: 'game-url-missing' }
@@ -91,16 +91,16 @@ export const registerAchievementsHandlers: IpcHandlerRegistrar = (ctx: IpcContex
 
       // Resolve install dir similarly to launch-game
       let exePath = (game.executable_path as string | null) || null
-      let installDir: string = process.cwd()
+      let installDir: string | null = null
       if (game.install_path) {
         installDir = path.isAbsolute(game.install_path) ? game.install_path : path.resolve(process.cwd(), game.install_path)
       } else if (exePath) {
-        installDir = path.dirname(exePath)
+        installDir = path.dirname(path.resolve(exePath))
       }
 
-      if (exePath) exePath = path.isAbsolute(exePath) ? exePath : path.join(installDir, exePath)
+      if (exePath) exePath = path.isAbsolute(exePath) ? exePath : path.resolve(installDir || process.cwd(), exePath)
 
-      const detectedSteamAppId = detectSteamAppIdFromInstall(installDir)
+      const detectedSteamAppId = installDir ? detectSteamAppIdFromInstall(installDir) : null
 
       const meta = {
         gameUrl: url,
@@ -112,13 +112,13 @@ export const registerAchievementsHandlers: IpcHandlerRegistrar = (ctx: IpcContex
         protonPrefix: game.proton_prefix || null
       }
 
-      const sources = ctx.achievementsManager.getSources(meta)
-      const achievements = await ctx.achievementsManager.getAchievements(meta)
+      const { sources, achievements } = await ctx.achievementsManager.getAchievementDetails(meta, { forceRefresh })
       return { success: true, sources, achievements }
     } catch (err: any) {
       return { success: false, error: err?.message || String(err) }
     }
-  })
+  }
+  ipcMain.handle('achievements-get', (_event, gameUrl: string, forceRefresh?: boolean) => loadAchievements(gameUrl, forceRefresh === true))
 
   ipcMain.handle('achievements-import-schema', async (_event, gameUrl: string) => {
     try {
@@ -182,35 +182,8 @@ export const registerAchievementsHandlers: IpcHandlerRegistrar = (ctx: IpcContex
     }
   })
 
-  ipcMain.handle('achievements-force-refresh', async (_event, gameUrl: string) => {
-    try {
-      const url = String(gameUrl || '').trim()
-      if (!url) return { success: false, error: 'gameUrl ausente', errorCode: 'game-url-missing' }
-
-      const game = getAllGames().find((g: any) => g.url === url) as any
-      if (!game) return { success: false, error: 'Jogo não encontrado', errorCode: 'game-not-found' }
-
-      let exePath = (game.executable_path as string | null) || null
-      let installDir: string = process.cwd()
-      if (game.install_path) {
-        installDir = path.isAbsolute(game.install_path) ? game.install_path : path.resolve(process.cwd(), game.install_path)
-      } else if (exePath) {
-        installDir = path.dirname(exePath)
-      }
-
-      if (exePath) exePath = path.isAbsolute(exePath) ? exePath : path.join(installDir, exePath)
-
-      const detectedSteamAppId = detectSteamAppIdFromInstall(installDir)
-      const steamAppId = String(detectedSteamAppId || game.steam_app_id || '').trim()
-      if (!steamAppId) return { success: false, error: 'Steam AppID não detectado/configurado', errorCode: 'steam-appid-missing' }
-
-      const { clearCachedSchema } = require('../achievements/schema.js') as typeof import('../achievements/schema')
-      clearCachedSchema(steamAppId)
-      return { success: true }
-    } catch (err: any) {
-      return { success: false, error: err?.message || String(err) }
-    }
-  })
+  // Refresh through the same resolver and keep the previous schema on disk.
+  ipcMain.handle('achievements-force-refresh', (_event, gameUrl: string) => loadAchievements(gameUrl, true))
 
   ipcMain.handle('achievements-import-epic', async (_event, gameUrl: string, offerId?: string) => {
     try {
