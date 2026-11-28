@@ -10,6 +10,7 @@ export interface AchievementsState {
   modalError: string | null
   modalSources: any[]
   modalItems: any[]
+  modalSchemaComplete: boolean
   revealedHiddenIds: Record<string, boolean>
   schemaRefreshedOnce: boolean
 
@@ -33,6 +34,7 @@ export function useAchievements() {
   const [modalError, setModalError] = useState<string | null>(null)
   const [modalSources, setModalSources] = useState<any[]>([])
   const [modalItems, setModalItems] = useState<any[]>([])
+  const [modalSchemaComplete, setModalSchemaComplete] = useState(false)
   const [revealedHiddenIds, setRevealedHiddenIds] = useState<Record<string, boolean>>({})
   const [schemaRefreshedOnce, setSchemaRefreshedOnce] = useState(false)
 
@@ -48,13 +50,13 @@ export function useAchievements() {
   const activeGameRef = useRef<string | null>(null)
   const requestIdRef = useRef(0)
 
-  const updateProgress = useCallback((gameUrl: string, items: any[]) => {
+  const updateProgress = useCallback((gameUrl: string, items: any[], schemaComplete = false) => {
     const url = String(gameUrl || '').trim()
     if (!url) return
     const list = Array.isArray(items) ? items : []
     const total = list.length
     const unlocked = list.filter((a: any) => !!a?.unlocked).length
-    const complete = total > 0 && unlocked === total
+    const complete = schemaComplete && total > 0 && unlocked === total
 
     setProgressByGameUrl((prev) => {
       const cur = prev[url]
@@ -79,7 +81,8 @@ export function useAchievements() {
       setModalSources(Array.isArray(res.sources) ? res.sources : [])
       const items = Array.isArray(res.achievements) ? res.achievements : []
       setModalItems(items)
-      updateProgress(gameUrl, items)
+      setModalSchemaComplete(res.schemaComplete === true)
+      updateProgress(gameUrl, items, res.schemaComplete === true)
     } catch (e: any) {
       if (current()) setModalError(e?.message || t('library.achievements.loadFailed'))
     } finally {
@@ -96,6 +99,7 @@ export function useAchievements() {
     setModalError(null)
     setModalSources([])
     setModalItems([])
+    setModalSchemaComplete(false)
     setRevealedHiddenIds({})
     setSchemaRefreshedOnce(false)
   }, [])
@@ -104,6 +108,7 @@ export function useAchievements() {
     activeGameRef.current = gameUrl
     setModalSources([])
     setModalItems([])
+    setModalSchemaComplete(false)
     setModalError(null)
     setModalGameUrl(gameUrl)
     setModalTitle(gameTitle || t('library.cloudSaves.gameFallback'))
@@ -157,7 +162,7 @@ export function useAchievements() {
           } else {
             const res: any = await api.getGameAchievements(gameUrl)
             if (res?.success && Array.isArray(res.achievements) && activeGameRef.current !== gameUrl) {
-              updateProgress(gameUrl, res.achievements)
+              updateProgress(gameUrl, res.achievements, res.schemaComplete === true)
             }
           }
         } catch {
@@ -184,6 +189,7 @@ export function useAchievements() {
     modalError,
     modalSources,
     modalItems,
+    modalSchemaComplete,
     revealedHiddenIds,
     schemaRefreshedOnce,
     setSchemaRefreshedOnce,
