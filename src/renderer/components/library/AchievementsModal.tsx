@@ -10,6 +10,7 @@ export interface AchievementsModalProps {
   error: string | null
   sources: any[]
   items: any[]
+  schemaComplete: boolean
   revealedHiddenIds: Record<string, boolean>
   schemaRefreshedOnce: boolean
   onClose: () => void
@@ -28,6 +29,7 @@ export function AchievementsModal({
   error,
   sources,
   items,
+  schemaComplete,
   revealedHiddenIds,
   onClose,
   onReload,
@@ -107,9 +109,10 @@ export function AchievementsModal({
             <div style={{ padding: '10px 12px', borderRadius: 12, border: '1px solid rgba(255,255,255,0.10)', background: 'rgba(255,255,255,0.03)' }}>
               <div style={{ display: 'flex', alignItems: 'center', justifyContent: 'space-between', gap: 10 }}>
                 <div style={{ fontWeight: 700 }}>{t('library.achievements.title')}</div>
-                <div style={{ opacity: 0.8, fontSize: 12 }}>{unlockedCount}/{total} ({progress}%)</div>
+                <div style={{ opacity: 0.8, fontSize: 12 }}>{schemaComplete ? `${unlockedCount}/${total} (${progress}%)` : `${unlockedCount}/?`}</div>
               </div>
-              <div style={{ marginTop: 10, height: 7, borderRadius: 999, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
+              {!schemaComplete && !loading && <p style={{ fontSize: 12, opacity: 0.8 }}>{t('library.achievements.incompleteSchema')}</p>}
+              {schemaComplete && <div style={{ marginTop: 10, height: 7, borderRadius: 999, background: 'rgba(255,255,255,0.08)', overflow: 'hidden' }}>
                 <div
                   style={{
                     width: `${progress}%`,
@@ -119,10 +122,11 @@ export function AchievementsModal({
                     transition: 'width 180ms ease'
                   }}
                 />
-              </div>
+              </div>}
 
               <div style={{ marginTop: 10, maxHeight: 360, overflow: 'auto', paddingRight: 6 }}>
-                {loading ? (
+                {loading && items.length > 0 && <div style={{ fontSize: 12, opacity: 0.8 }}>{t('library.achievements.loading')}</div>}
+                {loading && !items.length ? (
                   <div style={{ opacity: 0.9, fontSize: 13, display: 'flex', alignItems: 'center', gap: 8 }}>
                     <RefreshCw size={14} className="of-spin" /> {t('library.achievements.loading')}
                   </div>
@@ -147,7 +151,7 @@ export function AchievementsModal({
                         <li>{t('library.achievements.noSteamAchievements')}</li>
                         <li>{t('library.achievements.notStarted')}</li>
                         <li>{t('library.achievements.noAppId')}</li>
-                        <li>{t('library.achievements.noSteamApiKey')}</li>
+                        <li>{t('library.achievements.providerUnavailable')}</li>
                       </ul>
                     </div>
                   </div>
