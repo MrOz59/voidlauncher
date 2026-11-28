@@ -3,7 +3,7 @@ import type { GameMetaForAchievements, AchievementListItem, GameAchievementSourc
 import { discoverAchievementSources } from './discovery'
 import { AchievementsWatcher } from './watcher'
 import { listUnlockedForGame, mergeUnlockedAchievements, type AchievementStoreEntry } from './store'
-import { getAchievementSchema, getCustomAchievementSchemaForGame, matchAchievementId, type AchievementSchemaItem } from './schema'
+import { getAchievementSchema, getCustomAchievementSchemaForGame, isDegradedAchievementSchema, matchAchievementId, type AchievementSchemaItem } from './schema'
 import { resolveSteamAppIdByTitle } from './steamAppId'
 import { parseAchievementsJsonAll, parseIniAll, parseRazor1911AchievementFile } from './parsers'
 
@@ -282,7 +282,7 @@ export class AchievementsManager {
     return (await this.getAchievementDetails(meta, opts)).achievements
   }
 
-  async getAchievementDetails(meta: GameMetaForAchievements, opts?: { forceRefresh?: boolean }): Promise<{ achievements: AchievementListItem[]; sources: GameAchievementSource[] }> {
+  async getAchievementDetails(meta: GameMetaForAchievements, opts?: { forceRefresh?: boolean }): Promise<{ achievements: AchievementListItem[]; sources: GameAchievementSource[]; schemaComplete: boolean }> {
     // Keep the existing storage key: resolving a schema ID must never move or erase unlock history.
     const key = gameKey(meta)
     let steamAppId = String(meta.schemaSteamAppId || meta.steamAppId || '').trim()
@@ -296,7 +296,7 @@ export class AchievementsManager {
     }
     const resolvedMeta = { ...meta, schemaSteamAppId: steamAppId || null }
     const localSnapshot = readLocalAchievementSnapshot(resolvedMeta)
-    const result = (achievements: AchievementListItem[]) => ({ achievements, sources: localSnapshot.sources })
+    const result = (achievements: AchievementListItem[], schemaComplete = false) => ({ achievements, sources: localSnapshot.sources, schemaComplete })
     if (localSnapshot.unlocked.length) {
       mergeUnlockedAchievements(key, localSnapshot.unlocked)
     }
@@ -311,7 +311,7 @@ export class AchievementsManager {
     const customSchema = getCustomAchievementSchemaForGame(meta.gameUrl)
     if (customSchema?.length) {
       console.log(`[AchievementsManager] Using custom schema (${customSchema.length} items)`)
-      return result(this.mergeSchemaWithUnlocked(customSchema, unlockedList))
+      return result(this.mergeSchemaWithUnlocked(customSchema, unlockedList), true)
     }
 
     // 2. Try to get Steam schema using the same resolved ID as discovery.
@@ -321,7 +321,9 @@ export class AchievementsManager {
       
       if (schema.length > 0) {
         console.log(`[AchievementsManager] Got Steam schema with ${schema.length} achievements`)
-        return result(this.mergeSchemaWithUnlocked(schema, unlockedList))
+        const degraded = isDegradedAchievementSchema(schema)
+        const merged = degraded ? mergeLocalSchemaItems([...schema, ...localSnapshot.schema]) : schema
+        return result(this.mergeSchemaWithUnlocked(merged, unlockedList), !degraded)
       } else {
         console.log('[AchievementsManager] Steam schema returned empty')
       }
