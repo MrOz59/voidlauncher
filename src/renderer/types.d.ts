@@ -360,7 +360,7 @@ declare global {
       vpnDisconnect: () => Promise<{ success: boolean; needsAdmin?: boolean; error?: string }>
 
       // Achievements
-      getGameAchievements: (gameUrl: string, forceRefresh?: boolean) => Promise<{ success: boolean; sources?: any[]; achievements?: any[]; error?: string }>
+      getGameAchievements: (gameUrl: string, forceRefresh?: boolean) => Promise<{ success: boolean; sources?: any[]; achievements?: any[]; schemaComplete?: boolean; error?: string }>
       importAchievementSchema: (gameUrl: string) => Promise<{ success: boolean; count?: number; error?: string }>
       saveAchievementSchema: (gameUrl: string, rawJson: string) => Promise<{ success: boolean; count?: number; error?: string }>
       clearAchievementSchema: (gameUrl: string) => Promise<{ success: boolean; error?: string }>
