@@ -832,10 +832,11 @@ export default function LibraryTab() {
             error={achievements.modalError}
             sources={achievements.modalSources}
             items={achievements.modalItems}
+            schemaComplete={achievements.modalSchemaComplete}
             revealedHiddenIds={achievements.revealedHiddenIds}
             schemaRefreshedOnce={achievements.schemaRefreshedOnce}
             onClose={achievements.closeModal}
-            onReload={() => achievements.loadAchievementsForGameUrl(achievements.modalGameUrl!)}
+            onReload={() => achievements.loadAchievementsForGameUrl(achievements.modalGameUrl!, true)}
             onImportSchema={async () => {
               if (!achievements.modalGameUrl) return
               const res: any = await window.electronAPI.importAchievementSchema?.(achievements.modalGameUrl)
