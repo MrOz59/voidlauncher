@@ -376,6 +376,8 @@
   "library.achievements.editSchema": "Criar ou editar schema",
   "library.achievements.removeSchema": "Remover schema importado",
   "library.achievements.remove": "Remover",
+  "library.achievements.incompleteSchema": "Não foi possível verificar a lista completa de conquistas. Exibindo os dados disponíveis.",
+  "library.achievements.providerUnavailable": "A Steam ou outro provedor de conquistas pode estar indisponível",
   "library.achievements.loading": "Carregando...",
   "library.achievements.empty": "Nenhuma conquista encontrada.",
   "library.achievements.possibleCauses": "Possíveis causas:",
