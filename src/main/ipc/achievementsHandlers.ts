@@ -112,8 +112,8 @@ export const registerAchievementsHandlers: IpcHandlerRegistrar = (ctx: IpcContex
         protonPrefix: game.proton_prefix || null
       }
 
-      const { sources, achievements } = await ctx.achievementsManager.getAchievementDetails(meta, { forceRefresh })
-      return { success: true, sources, achievements }
+      const details = await ctx.achievementsManager.getAchievementDetails(meta, { forceRefresh })
+      return { success: true, ...details }
     } catch (err: any) {
       return { success: false, error: err?.message || String(err) }
     }
