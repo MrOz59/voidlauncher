@@ -12,7 +12,8 @@ const {
   declaredArch,
   hostArchFamily,
   assetRunsOnHost,
-  assetNamesHostArch
+  assetNamesHostArch,
+  selectGeProtonArchive
 } = require('../dist/main/utils/releaseAssets.js')
 
 let failures = 0
@@ -105,6 +106,20 @@ check(
   'the windows x86 archive is out on an arm machine',
   runnable(LUDUSAVI, 'arm64')
 )
+
+const tag = 'GE-Proton11-15'
+const x64 = { name: `${tag}-x86_64.tar.gz` }
+const arm64 = { name: `${tag}-aarch64.tar.gz` }
+const checksum = { name: `${tag}-x86_64.sha512sum` }
+const legacyTag = 'GE-Proton11-3'
+const legacyX64 = { name: `${legacyTag}.tar.gz` }
+const legacyArm = { name: `${legacyTag}-aarch64.tar.gz` }
+check(selectGeProtonArchive([checksum, arm64, x64], tag, 'x64') === x64, 'GE x86_64 selects the native archive when ARM comes first')
+check(selectGeProtonArchive([x64, arm64], tag, 'arm64') === arm64, 'GE ARM selects the native archive when x86 comes first')
+check(selectGeProtonArchive([checksum, arm64], tag, 'x64') === undefined, 'GE x86_64 skips ARM-only releases')
+check(selectGeProtonArchive([legacyArm, legacyX64], legacyTag, 'x64') === legacyX64, 'GE legacy bare tag is x86_64')
+check(selectGeProtonArchive([legacyX64], legacyTag, 'arm64') === undefined, 'GE ARM skips legacy x86-only builds')
+check(selectGeProtonArchive([x64, arm64], tag, 'ia32') === undefined, 'GE skips unsupported architectures')
 
 console.log('\nthe host')
 check(hostArchFamily('x64') === 'x64' && hostArchFamily('arm64') === 'arm64', 'the two families map to themselves')

@@ -51,3 +51,13 @@ export function assetRunsOnHost(name: string, arch: string = process.arch): bool
 export function assetNamesHostArch(name: string, arch: string = process.arch): boolean {
   return declaredArch(name) === hostArchFamily(arch)
 }
+
+/** Older GE builds used the bare tag for x86_64, even alongside an ARM archive. */
+export function selectGeProtonArchive<T extends { name: string }>(
+  assets: T[], tag: string, arch: string = process.arch
+): T | undefined {
+  if (arch !== 'x64' && arch !== 'arm64') return undefined
+  const archives = assets.filter(asset => /^GE-Proton.*\.tar\.gz$/i.test(asset.name))
+  const native = archives.find(asset => assetNamesHostArch(asset.name, arch))
+  return native ?? (arch === 'x64' ? archives.find(asset => asset.name === `${tag}.tar.gz`) : undefined)
+}
