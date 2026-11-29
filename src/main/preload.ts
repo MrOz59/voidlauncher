@@ -253,7 +253,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   openExternal: (url: string) => ipcRenderer.invoke('open-external', url),
 
   // Achievements
-  getGameAchievements: (gameUrl: string) => ipcRenderer.invoke('achievements-get', gameUrl),
+  getGameAchievements: (gameUrl: string, forceRefresh?: boolean) => ipcRenderer.invoke('achievements-get', gameUrl, forceRefresh),
   importAchievementSchema: (gameUrl: string) => ipcRenderer.invoke('achievements-import-schema', gameUrl),
   saveAchievementSchema: (gameUrl: string, rawJson: string) => ipcRenderer.invoke('achievements-save-schema', gameUrl, rawJson),
   clearAchievementSchema: (gameUrl: string) => ipcRenderer.invoke('achievements-clear-schema', gameUrl),

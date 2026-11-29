@@ -4,6 +4,7 @@ import { app } from 'electron'
 import { load } from 'cheerio'
 import crypto from 'crypto'
 import { getSetting } from '../db'
+import { getUiLanguage } from '../i18nMain'
 
 export type AchievementSchemaItem = {
   id: string
@@ -18,6 +19,8 @@ type CachedSchema = {
   steamAppId: string
   fetchedAt: number
   parserVersion?: number
+  language?: string
+  source?: 'web-api' | 'player-service'
   items: AchievementSchemaItem[]
 }
 
@@ -31,7 +34,24 @@ type CachedCustomSchema = {
 // Utility helpers
 // ========================================
 
-const SCHEMA_CACHE_VERSION = 2
+const SCHEMA_CACHE_VERSION = 3
+const schemaInFlight = new Map<string, Promise<AchievementSchemaItem[]>>()
+const recentFailures = new Map<string, { at: number; items: AchievementSchemaItem[] }>()
+const degradedSchemas = new WeakSet<AchievementSchemaItem[]>()
+
+export function isDegradedAchievementSchema(items: AchievementSchemaItem[]): boolean {
+  return degradedSchemas.has(items)
+}
+
+function achievementLanguage(): string {
+  const locale = getUiLanguage().toLowerCase().replace(/_/g, '-')
+  const map: Record<string, string> = { pt: 'brazilian', es: 'spanish', ru: 'russian', de: 'german', fr: 'french', it: 'italian', ja: 'japanese', ko: 'koreana', pl: 'polish', tr: 'turkish', uk: 'ukrainian', nl: 'dutch', sv: 'swedish', da: 'danish', fi: 'finnish', no: 'norwegian', cs: 'czech', hu: 'hungarian', ro: 'romanian', th: 'thai', vi: 'vietnamese', id: 'indonesian', el: 'greek', bg: 'bulgarian' }
+  if (locale === 'pt-pt') return 'portuguese'
+  if (['zh-tw', 'zh-hk', 'zh-hant'].includes(locale)) return 'tchinese'
+  if (locale.startsWith('zh')) return 'schinese'
+  if (locale === 'es-419') return 'latam'
+  return map[locale.split('-')[0]] || 'english'
+}
 
 function schemasDir(): string {
   return path.join(app.getPath('userData'), 'achievement-schemas')
@@ -119,26 +139,29 @@ function steamWebApiKey(): string {
 // Steam Web API fetch (preferred)
 // ========================================
 
-function formatSteamCdnIconUrl(appId: string, iconHash: string): string {
-  const v = String(iconHash || '').trim()
+function formatSteamCdnIconUrl(appId: string, icon: string): string {
+  const v = String(icon || '').trim()
   if (!v) return ''
   if (v.startsWith('http://') || v.startsWith('https://')) return v
-  return `https://steamcdn-a.akamaihd.net/steamcommunity/public/images/apps/${encodeURIComponent(appId)}/${v}.jpg`
+  const filename = /^[a-f0-9]{40}$/i.test(v) ? `${v}.jpg` : v
+  if (!/^[^/\\?#]+\.(?:jpe?g|png|webp)$/i.test(filename)) return ''
+  return `https://shared.fastly.steamstatic.com/community_assets/images/apps/${encodeURIComponent(appId)}/${encodeURIComponent(filename)}`
 }
 
 async function fetchWithTimeout(url: string, timeoutMs: number = 12000): Promise<Response> {
-  const controller = new AbortController()
-  const timeout = setTimeout(() => controller.abort(), timeoutMs)
-  try {
-    return await fetch(url, {
-      signal: controller.signal,
-      headers: {
-        'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/120 Safari/537.36'
-      }
-    })
-  } finally {
-    clearTimeout(timeout)
-  }
+  const request = () => fetch(url, {
+    signal: AbortSignal.timeout(timeoutMs),
+    headers: { 'User-Agent': 'Mozilla/5.0 (X11; Linux x86_64) AppleWebKit/537.36 Chrome/120 Safari/537.36' }
+  })
+  const response = await request()
+  const retryAfter = response.headers.get('retry-after')
+  const seconds = retryAfter === null ? NaN : Number(retryAfter)
+  const retryable = [502, 503, 504].includes(response.status) ||
+    (response.status === 429 && Number.isFinite(seconds) && seconds >= 0 && seconds <= 2)
+  if (!retryable || (retryAfter !== null && (!Number.isFinite(seconds) || seconds > 2))) return response
+  await response.body?.cancel().catch(() => {})
+  await new Promise(resolve => setTimeout(resolve, Math.max(500, (seconds || 0) * 1000)))
+  return request()
 }
 
 async function fetchSteamWebApiSchemaForLanguage(
@@ -166,7 +189,7 @@ async function fetchSteamWebApiSchemaForLanguage(
     }
     return out
   } catch (err) {
-    console.warn(`[Schema] Steam Web API fetch error (${language}):`, err)
+    console.warn(`[Schema] Steam Web API fetch error (${language}):`, err instanceof Error ? err.name : 'request failed')
     return new Map()
   }
 }
@@ -181,7 +204,10 @@ async function fetchGlobalAchievementPercentagesList(steamAppId: string): Promis
 
   try {
     const res = await fetchWithTimeout(url, 10000)
-    if (!res.ok) return []
+    if (!res.ok) {
+      console.warn(`[Schema] Global stats HTTP ${res.status} for appid=${steamAppId}`)
+      return []
+    }
     const json: any = await res.json()
     const arr = json?.achievementpercentages?.achievements
     if (!Array.isArray(arr)) return []
@@ -189,8 +215,8 @@ async function fetchGlobalAchievementPercentagesList(steamAppId: string): Promis
     const out: GlobalAchievementPercent[] = []
     for (const it of arr) {
       const name = String(it?.name || '').trim()
-      const percent = Number(it?.percent)
-      if (name && Number.isFinite(percent)) {
+      const percent = it?.percent == null || it.percent === '' ? NaN : Number(it.percent)
+      if (name && Number.isFinite(percent) && percent >= 0 && percent <= 100) {
         out.push({ name, percent })
       }
     }
@@ -200,244 +226,211 @@ async function fetchGlobalAchievementPercentagesList(steamAppId: string): Promis
   }
 }
 
-async function fetchGlobalAchievementPercentages(steamAppId: string): Promise<Map<string, number>> {
-  const items = await fetchGlobalAchievementPercentagesList(steamAppId)
-  return new Map(items.map((it) => [it.name, it.percent]))
+// JSON omits undefined properties. Use the same shape for live and cached items.
+function steamSchemaItem(
+  id: string,
+  name: string,
+  description: string,
+  iconUrl: string,
+  hidden: unknown,
+  percent?: number
+): AchievementSchemaItem {
+  const item: AchievementSchemaItem = { id, name: name || id }
+  if (description) item.description = description
+  if (iconUrl) item.iconUrl = iconUrl
+  if (typeof hidden === 'boolean') item.hidden = hidden
+  else if (hidden === 0 || hidden === 1) item.hidden = Boolean(hidden)
+  if (percent !== undefined) item.percent = percent
+  return item
 }
 
-async function fetchSteamWebApiSchema(steamAppId: string, apiKey: string): Promise<AchievementSchemaItem[]> {
+async function fetchSteamWebApiSchema(steamAppId: string, apiKey: string, language: string): Promise<AchievementSchemaItem[]> {
   console.log(`[Schema] Fetching Steam Web API schema for appid=${steamAppId}`)
 
-  const [ptBr, en, percentages] = await Promise.all([
-    fetchSteamWebApiSchemaForLanguage(steamAppId, apiKey, 'brazilian'),
-    fetchSteamWebApiSchemaForLanguage(steamAppId, apiKey, 'english'),
-    fetchGlobalAchievementPercentages(steamAppId)
+  const [localized, en] = await Promise.all([
+    fetchSteamWebApiSchemaForLanguage(steamAppId, apiKey, language),
+    language === 'english' ? Promise.resolve(new Map<string, any>()) : fetchSteamWebApiSchemaForLanguage(steamAppId, apiKey, 'english')
   ])
 
-  console.log(`[Schema] Steam Web API results: PT-BR=${ptBr.size}, EN=${en.size}, percentages=${percentages.size}`)
+  console.log(`[Schema] Steam Web API results: ${language}=${localized.size}, EN=${en.size}`)
 
-  // Merge: prefer PT-BR, fallback to EN
-  const merged = new Map<string, AchievementSchemaItem>()
-
-  const processEntry = (apiName: string, entry: any, isPrimary: boolean) => {
-    const id = String(apiName || '').trim()
-    if (!id) return
-
-    const displayName = String(entry?.displayName || '').trim()
-    const description = String(entry?.description || '').trim()
-    const icon = entry?.icon ? formatSteamCdnIconUrl(steamAppId, String(entry.icon)) : ''
-    const percent = percentages.get(id)
-    const hidden = entry?.hidden != null ? Boolean(entry.hidden) : undefined
-
-    const existing = merged.get(id)
-    if (!existing) {
-      merged.set(id, {
-        id,
-        name: displayName || id,
-        description: description || undefined,
-        iconUrl: icon || undefined,
-        percent: Number.isFinite(percent) ? percent : undefined,
-        hidden
-      })
-    } else if (!isPrimary) {
-      // Fill missing from secondary language
-      merged.set(id, {
-        ...existing,
-        name: existing.name || displayName || id,
-        description: existing.description || description || undefined,
-        iconUrl: existing.iconUrl || icon || undefined,
-        percent: existing.percent ?? (Number.isFinite(percent) ? percent : undefined),
-        hidden: existing.hidden ?? hidden
-      })
-    }
+  const items: AchievementSchemaItem[] = []
+  for (const id of new Set([...localized.keys(), ...en.keys()])) {
+    const primary = localized.get(id)
+    const fallback = en.get(id)
+    const localizedName = String(primary?.displayName || '').trim()
+    const name = localizedName && localizedName !== id ? localizedName : String(fallback?.displayName || '').trim()
+    const description = String(primary?.description || '').trim() || String(fallback?.description || '').trim()
+    const icon = formatSteamCdnIconUrl(steamAppId, primary?.icon) || formatSteamCdnIconUrl(steamAppId, fallback?.icon)
+    const hidden = primary?.hidden ?? fallback?.hidden
+    items.push(steamSchemaItem(id, name, description, icon, hidden))
   }
-
-  // Process PT-BR first (primary), then EN (secondary)
-  for (const [name, entry] of ptBr) processEntry(name, entry, true)
-  for (const [name, entry] of en) processEntry(name, entry, false)
-
-  return Array.from(merged.values())
+  return items
 }
 
 // ========================================
 // Steam Community scraping (fallback)
 // ========================================
 
-async function fetchSteamCommunitySchema(steamAppId: string): Promise<AchievementSchemaItem[]> {
-  const url = `https://steamcommunity.com/stats/${encodeURIComponent(steamAppId)}/achievements/`
-  console.log(`[Schema] Scraping Steam Community for appid=${steamAppId}`)
+/** Public structured response: retain official IDs, not display order. */
+export function parsePlayerServiceSchema(appId: string, payload: any): AchievementSchemaItem[] {
+  const raw = payload?.response?.achievements
+  if (!Array.isArray(raw)) return []
+  const items = new Map<string, AchievementSchemaItem>()
+  for (const entry of raw) {
+    const id = typeof entry?.internal_name === 'string' ? entry.internal_name.trim() : ''
+    if (!id || items.has(id.toUpperCase())) continue
+    const rate = String(entry?.player_percent_unlocked ?? '').trim().replace(',', '.')
+    const percent = rate ? Number(rate) : NaN
+    const hidden = entry?.hidden
+    items.set(id.toUpperCase(), steamSchemaItem(
+      id,
+      String(entry?.localized_name || '').trim(),
+      String(entry?.localized_desc || '').trim(),
+      formatSteamCdnIconUrl(appId, entry?.icon),
+      hidden,
+      Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : undefined
+    ))
+  }
+  return [...items.values()]
+}
 
+async function fetchPlayerServiceSchema(appId: string, language: string): Promise<AchievementSchemaItem[]> {
   try {
-    const [res, globalPercentages] = await Promise.all([
-      fetchWithTimeout(url, 15000),
-      fetchGlobalAchievementPercentagesList(steamAppId)
-    ])
-    if (!res.ok) {
-      console.warn(`[Schema] Steam Community returned ${res.status}`)
+    const url = `https://api.steampowered.com/IPlayerService/GetGameAchievements/v1/?appid=${encodeURIComponent(appId)}&language=${encodeURIComponent(language)}`
+    const response = await fetchWithTimeout(url)
+    if (!response.ok) {
+      console.warn(`[Schema] Player Service HTTP ${response.status} for appid=${appId}`)
       return []
     }
-
-    const html = await res.text()
-    const $ = load(html)
-    const items: AchievementSchemaItem[] = []
-
-    $('.achieveRow').each((idx, row) => {
-      const img = $(row).find('.achieveImgHolder img').attr('src') || $(row).find('img').attr('src')
-      const title = $(row).find('.achieveTxt h3').first().text().trim() || $(row).find('h3').first().text().trim()
-      const desc = $(row).find('.achieveTxt h5').first().text().trim() || $(row).find('h5').first().text().trim()
-      const percentText = $(row).find('.achievePercent').first().text().trim().replace('%', '').replace(',', '.')
-      const percentFromHtml = Number(percentText)
-
-      const apiName = globalPercentages[idx]?.name
-      const percent = Number.isFinite(percentFromHtml) ? percentFromHtml : globalPercentages[idx]?.percent
-      const id = String(apiName || title)
-        .trim()
-        .toUpperCase()
-        .replace(/[^A-Z0-9_]+/g, '_')
-        .replace(/^_+|_+$/g, '')
-
-      if (!id || !title) return
-
-      items.push({
-        id,
-        name: title,
-        description: desc || undefined,
-        iconUrl: img || undefined,
-        percent: Number.isFinite(percent) ? percent : undefined,
-        hidden: desc ? undefined : true
-      })
-    })
-
-    // Dedupe
-    const seen = new Set<string>()
-    const dedupe = items.filter((it) => {
-      const key = normalizeId(it.id) || String(it.name || '').trim().toLowerCase()
-      if (!key || seen.has(key)) return false
-      seen.add(key)
-      return true
-    })
-
-    console.log(`[Schema] Steam Community scraped ${dedupe.length} achievements`)
-    return dedupe
+    return parsePlayerServiceSchema(appId, await response.json())
   } catch (err) {
-    console.warn('[Schema] Steam Community scrape error:', err)
+    console.warn('[Schema] Player Service request failed:', err instanceof Error ? err.name : 'request failed')
     return []
   }
 }
 
-// ========================================
-// Main schema getter
-// ========================================
+/** Global statistics provide real IDs even when the HTML layout changes. */
+export function mergeLegacyCommunitySchema(html: string, global: GlobalAchievementPercent[]): AchievementSchemaItem[] {
+  const items = new Map(global.map(entry => [entry.name, { id: entry.name, name: entry.name, percent: entry.percent } as AchievementSchemaItem]))
+  const $ = load(html)
+  $('.achieveRow').each((_idx, row) => {
+    const element = $(row)
+    const title = element.find('.achieveTxt h3').first().text().trim() || element.find('h3').first().text().trim()
+    const desc = element.find('.achieveTxt h5').first().text().trim() || element.find('h5').first().text().trim()
+    const icon = element.find('.achieveImgHolder img').attr('src') || element.find('img').attr('src')
+    const explicitId = element.attr('data-achievement-id') || element.attr('data-achievement-name')
+    const matches = [...items.keys()].filter(id => explicitId ? id.toUpperCase() === explicitId.toUpperCase() : !!title && normalizeId(id) === normalizeId(title))
+    if (matches.length !== 1) return
+    const id = matches[0]
+    items.set(id, { ...items.get(id)!, name: title || id, description: desc || undefined, iconUrl: icon || undefined })
+  })
+  return [...items.values()]
+}
+
+async function fetchSteamCommunitySchema(appId: string, language: string): Promise<AchievementSchemaItem[]> {
+  const global = await fetchGlobalAchievementPercentagesList(appId)
+  if (!global.length) return []
+  try {
+    const res = await fetchWithTimeout(`https://steamcommunity.com/achievements/${encodeURIComponent(appId)}?l=${encodeURIComponent(language)}`, 10000)
+    if (res.ok) return mergeLegacyCommunitySchema(await res.text(), global)
+    console.warn(`[Schema] Community HTTP ${res.status} for appid=${appId}`)
+  } catch (err) {
+    console.warn('[Schema] Community lookup failed:', err instanceof Error ? err.name : 'request failed')
+  }
+  return mergeLegacyCommunitySchema('', global)
+}
 
 export async function getAchievementSchema(
   steamAppId: string,
   opts?: { maxAgeMs?: number; forceRefresh?: boolean }
 ): Promise<AchievementSchemaItem[]> {
   const clean = String(steamAppId || '').trim()
-  if (!clean) {
-    console.log('[Schema] getAchievementSchema called with empty steamAppId')
-    return []
-  }
-
-  const apiKeyNow = steamWebApiKey()
-
-  // 0. Community schema (local/remote), if available.
-  // This allows providing hidden achievement descriptions outside of Steam.
+  if (!/^[1-9]\d{0,9}$/.test(clean)) return []
   const communityLocal = readCommunitySchema(clean)
-  if (communityLocal.length) {
-    console.log(`[Schema] Using community schema (local) for appid=${clean} (${communityLocal.length} items)`) 
-    return communityLocal
+  if (communityLocal.length) return communityLocal
+  const language = achievementLanguage()
+  const key = `${clean}:${language}`
+  const pending = schemaInFlight.get(key)
+  if (pending) return pending
+  const work = loadAchievementSchema(clean, language, opts)
+  schemaInFlight.set(key, work)
+  try {
+    return await work
+  } finally {
+    if (schemaInFlight.get(key) === work) schemaInFlight.delete(key)
   }
-  const communityRemote = await fetchCommunitySchemaRemote(clean)
-  if (communityRemote.length) {
-    console.log(`[Schema] Using community schema (remote) for appid=${clean} (${communityRemote.length} items)`) 
-    return communityRemote
-  }
+}
 
-  const maxAgeMs = typeof opts?.maxAgeMs === 'number' ? opts.maxAgeMs : 1000 * 60 * 60 * 24 * 7 // 7 days
-  const p = schemaPath(clean)
-
-  // Check cache first (unless forceRefresh)
+async function loadAchievementSchema(clean: string, language: string, opts?: { maxAgeMs?: number; forceRefresh?: boolean }): Promise<AchievementSchemaItem[]> {
+  const maxAgeMs = opts?.maxAgeMs ?? 7 * 24 * 60 * 60 * 1000
+  const key = `${clean}:${language}`
+  const p = path.join(schemasDir(), `${clean}-${language}.json`)
+  const raw = (safeReadJson(p) || safeReadJson(schemaPath(clean))) as CachedSchema | null
+  // v2 HTML schemas could contain incorrectly paired IDs.
+  const cached = raw?.steamAppId === clean && raw.language === language && raw.parserVersion === SCHEMA_CACHE_VERSION &&
+    Array.isArray(raw.items) && raw.items.length > 0 ? raw : null
+  const apiKey = steamWebApiKey()
   if (!opts?.forceRefresh) {
-    try {
-      const cached = safeReadJson(p) as CachedSchema | null
-      if (cached?.steamAppId === clean && Array.isArray(cached.items) && cached.items.length > 0) {
-        if (cached.parserVersion !== SCHEMA_CACHE_VERSION) {
-          console.log(`[Schema] Cached schema parser version is old; refetching for appid=${clean}`)
-        } else {
-        if (cached.items.length < 10) {
-          const globalCount = (await fetchGlobalAchievementPercentagesList(clean)).length
-          if (globalCount > cached.items.length) {
-            console.log(`[Schema] Cached schema is partial (${cached.items.length}/${globalCount}); refetching for appid=${clean}`)
-          } else if (Date.now() - (cached.fetchedAt || 0) <= maxAgeMs) {
-            console.log(`[Schema] Using cached schema for appid=${clean} (${cached.items.length} items)`)
-            return cached.items
-          }
-        } else {
-        // If we currently have an API key, but the cached schema looks like a low-fidelity scrape
-        // (often missing descriptions/percent/hidden), bypass cache and refetch via Web API.
-        if (apiKeyNow) {
-          const hasAnyDesc = cached.items.some((it) => typeof it?.description === 'string' && String(it.description).trim())
-          const hasAnyPercent = cached.items.some((it) => typeof it?.percent === 'number' && Number.isFinite(it.percent as any))
-          const hasAnyHidden = cached.items.some((it) => typeof it?.hidden === 'boolean')
-          if (!hasAnyDesc && !hasAnyPercent && !hasAnyHidden) {
-            console.log(`[Schema] Cached schema looks low-fidelity; refetching with Web API for appid=${clean}`)
-          } else {
-            if (Date.now() - (cached.fetchedAt || 0) <= maxAgeMs) {
-              console.log(`[Schema] Using cached schema for appid=${clean} (${cached.items.length} items)`) 
-              return cached.items
-            }
-          }
-        } else {
-        if (Date.now() - (cached.fetchedAt || 0) <= maxAgeMs) {
-          console.log(`[Schema] Using cached schema for appid=${clean} (${cached.items.length} items)`)
-          return cached.items
-        }
-        }
-        }
-        }
-      }
-    } catch {
-      // ignore
-    }
+    if (cached && Date.now() - cached.fetchedAt <= maxAgeMs) return cached.items
+    const failure = recentFailures.get(key)
+    if (failure && Date.now() - failure.at < 60_000) return failure.items
   }
+  recentFailures.delete(key)
 
-  // Fetch fresh
-  const apiKey = apiKeyNow
-  console.log(`[Schema] API key present: ${apiKey ? 'YES' : 'NO'} (length=${apiKey.length})`)
+  const communityRemote = await fetchCommunitySchemaRemote(clean)
+  if (communityRemote.length) return communityRemote
 
   let items: AchievementSchemaItem[] = []
-
-  // Try Steam Web API first if we have a key
+  let source: CachedSchema['source'] = 'player-service'
   if (apiKey) {
-    items = await fetchSteamWebApiSchema(clean, apiKey)
+    items = await fetchSteamWebApiSchema(clean, apiKey, language)
+    if (items.length) source = 'web-api'
   }
-
-  // Fallback to Steam Community scraping
   if (!items.length) {
-    console.log('[Schema] Steam Web API returned no items, trying Steam Community...')
-    items = await fetchSteamCommunitySchema(clean)
+    items = await fetchPlayerServiceSchema(clean, language)
+    if (!items.length && language !== 'english') items = await fetchPlayerServiceSchema(clean, 'english')
   }
-
-  // Save to cache if we got results
-  if (items.length > 0) {
-    try {
-      fs.mkdirSync(schemasDir(), { recursive: true })
-      const payload: CachedSchema = {
-        steamAppId: clean,
-        fetchedAt: Date.now(),
-        parserVersion: SCHEMA_CACHE_VERSION,
-        items
-      }
-      fs.writeFileSync(p, JSON.stringify(payload, null, 2), 'utf8')
-      console.log(`[Schema] Saved ${items.length} items to cache for appid=${clean}`)
-    } catch (err) {
-      console.warn('[Schema] Failed to save cache:', err)
+  if (items.length) {
+    const global = await fetchGlobalAchievementPercentagesList(clean)
+    const byId = new Map(items.map(item => [item.id.toUpperCase(), item]))
+    const missing: GlobalAchievementPercent[] = []
+    for (const entry of global) {
+      const item = byId.get(entry.name.toUpperCase())
+      if (item) item.percent ??= entry.percent
+      else missing.push(entry)
     }
+    if (!missing.length) {
+      try {
+        fs.mkdirSync(schemasDir(), { recursive: true })
+        const payload: CachedSchema = { steamAppId: clean, fetchedAt: Date.now(), parserVersion: SCHEMA_CACHE_VERSION, language, source, items }
+        const tmp = `${p}.${crypto.randomUUID()}.tmp`
+        try {
+          fs.writeFileSync(tmp, JSON.stringify(payload, null, 2), 'utf8')
+          fs.renameSync(tmp, p)
+        } finally {
+          fs.rmSync(tmp, { force: true })
+        }
+      } catch (err) {
+        console.warn('[Schema] Failed to save cache:', err)
+      }
+      return items
+    }
+    const old = new Map((cached?.items || []).map(item => [item.id.toUpperCase(), item]))
+    items.push(...missing.map(entry => ({
+      ...(old.get(entry.name.toUpperCase()) || { id: entry.name, name: entry.name }),
+      percent: entry.percent
+    })))
+  } else if (cached) {
+    items = cached.items
+    console.warn(`[Schema] Using stale schema for appid=${clean}`)
   } else {
-    console.log(`[Schema] No achievements found for appid=${clean}`)
+    items = await fetchSteamCommunitySchema(clean, language)
   }
-
+  degradedSchemas.add(items)
+  console.warn(`[Schema] Degraded schema for appid=${clean}: ${items.length} items`)
+  recentFailures.set(key, { at: Date.now(), items })
+  if (recentFailures.size > 256) recentFailures.delete(recentFailures.keys().next().value!)
   return items
 }
 
@@ -519,15 +512,24 @@ export function clearCustomAchievementSchemaForGame(gameUrl: string): { success:
 // Clear cached schema for a specific appid (force refresh on next request)
 export function clearCachedSchema(steamAppId: string): boolean {
   const clean = String(steamAppId || '').trim()
-  if (!clean) return false
+  if (!/^[1-9]\d{0,9}$/.test(clean)) return false
+  let removed = false
   try {
-    const p = schemaPath(clean)
-    if (fs.existsSync(p)) {
-      fs.rmSync(p, { force: true })
-      return true
+    const dir = schemasDir()
+    if (fs.existsSync(dir)) {
+      for (const file of fs.readdirSync(dir)) {
+        if (file === clean + '.json' ||
+            (file.startsWith(clean + '-') && /^[a-z]+\.json$/.test(file.slice(clean.length + 1)))) {
+          fs.rmSync(path.join(dir, file), { force: true })
+          removed = true
+        }
+      }
     }
-  } catch {
-    // ignore
+    for (const key of recentFailures.keys()) {
+      if (key.startsWith(clean + ':')) recentFailures.delete(key)
+    }
+  } catch (err) {
+    console.warn('[Schema] Failed to clear cache:', err)
   }
-  return false
+  return removed
 }

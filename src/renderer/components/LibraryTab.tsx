@@ -832,10 +832,11 @@ export default function LibraryTab() {
             error={achievements.modalError}
             sources={achievements.modalSources}
             items={achievements.modalItems}
+            schemaComplete={achievements.modalSchemaComplete}
             revealedHiddenIds={achievements.revealedHiddenIds}
             schemaRefreshedOnce={achievements.schemaRefreshedOnce}
             onClose={achievements.closeModal}
-            onReload={() => achievements.loadAchievementsForGameUrl(achievements.modalGameUrl!)}
+            onReload={() => achievements.loadAchievementsForGameUrl(achievements.modalGameUrl!, true)}
             onImportSchema={async () => {
               if (!achievements.modalGameUrl) return
               const res: any = await window.electronAPI.importAchievementSchema?.(achievements.modalGameUrl)
@@ -862,15 +863,12 @@ export default function LibraryTab() {
               // Force refresh schema if needed
               if (!achievements.schemaRefreshedOnce && (!hasMeaningfulName || !hasMeaningfulDesc) && achievements.modalGameUrl) {
                 achievements.setSchemaRefreshedOnce(true)
-                void window.electronAPI.forceRefreshAchievementSchema(achievements.modalGameUrl).then(() => {
-                  void achievements.loadAchievementsForGameUrl(achievements.modalGameUrl!)
-                })
+                void achievements.loadAchievementsForGameUrl(achievements.modalGameUrl, true)
               }
             }}
             onForceRefreshSchema={async () => {
               if (!achievements.modalGameUrl) return
-              await window.electronAPI.forceRefreshAchievementSchema(achievements.modalGameUrl)
-              await achievements.loadAchievementsForGameUrl(achievements.modalGameUrl)
+              await achievements.loadAchievementsForGameUrl(achievements.modalGameUrl, true)
             }}
           />
 

@@ -213,7 +213,7 @@ jobs:
       - name: Install deps (pacman)
         run: |
           pacman -Syu --noconfirm
-          pacman -S --noconfirm --needed git base-devel pyenv rust libarchive libxcrypt-compat zlib xz tk meson ninja webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg
+          pacman -S --noconfirm --needed git base-devel pyenv openssl-3 rust libarchive libxcrypt-compat zlib xz tk meson ninja webkit2gtk-4.1 gtk3 libayatana-appindicator librsvg
       - uses: actions/setup-node@v4
         with:
           node-version: 22
@@ -235,8 +235,14 @@ jobs:
           export PYENV_ROOT="/root/.pyenv"
           export PATH="$PYENV_ROOT/bin:$PATH"
           eval "$(pyenv init -)"
-          pyenv install 3.12
+          # Arch now ships OpenSSL 4 by default; Python 3.12 requires the
+          # separately packaged OpenSSL 3 headers and link libraries.
+          PKG_CONFIG_PATH="/usr/lib/openssl-3/pkgconfig" \
+            CPPFLAGS="-I/usr/include/openssl-3" \
+            LDFLAGS="-L/usr/lib/openssl-3 -Wl,-rpath,/usr/lib/openssl-3" \
+            pyenv install -v 3.12
           pyenv global 3.12
+          python -c 'import ssl; print(ssl.OPENSSL_VERSION); assert ssl.OPENSSL_VERSION_INFO[0] == 3'
           echo "PYENV_ROOT=/root/.pyenv" >> $GITHUB_ENV
           echo "/root/.pyenv/shims:/root/.pyenv/bin" >> $GITHUB_PATH
       - name: Verify Node runtime
