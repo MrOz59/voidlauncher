@@ -52,6 +52,17 @@ test('structured schema preserves internal IDs, hidden flags, zero rarity and ic
   assert.equal(schema.parsePlayerServiceSchema('620', { response: {} }).length, 0)
 })
 
+test('Player Service icons support named files and extensionless hashes', () => {
+  const hash = 'b'.repeat(40)
+  const icons = ['SURVIVE_CONTAINER_RIDE.jpg', 'Chapter 1.png', hash, '../other.jpg']
+  const achievements = icons.map((icon, i) => ({ internal_name: String(i), icon }))
+  const items = schema.parsePlayerServiceSchema('620', { response: { achievements } })
+  const base = 'https://shared.fastly.steamstatic.com/community_assets/images/apps/620/'
+  assert.deepEqual(items.map(item => item.iconUrl), [
+    base + 'SURVIVE_CONTAINER_RIDE.jpg', base + 'Chapter%201.png', base + hash + '.jpg', undefined
+  ])
+})
+
 test('legacy parser does not pair different achievement orders or invent IDs', () => {
   const html = '<div class="achieveRow" data-achievement-id="ACH_B"><h3>Second</h3><h5>Correct B</h5></div>' +
     '<div class="achieveRow"><h3>Unrelated title</h3><h5>Wrong A</h5></div>' +

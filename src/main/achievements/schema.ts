@@ -139,12 +139,13 @@ function steamWebApiKey(): string {
 // Steam Web API fetch (preferred)
 // ========================================
 
-function formatSteamCdnIconUrl(appId: string, iconHash: string): string {
-  const v = String(iconHash || '').trim()
+function formatSteamCdnIconUrl(appId: string, icon: string): string {
+  const v = String(icon || '').trim()
   if (!v) return ''
   if (v.startsWith('http://') || v.startsWith('https://')) return v
-  if (!/^[a-f0-9]{40}(?:\.(?:jpg|jpeg|png|webp))?$/i.test(v)) return ''
-  return `https://shared.fastly.steamstatic.com/community_assets/images/apps/${encodeURIComponent(appId)}/${v.includes('.') ? v : `${v}.jpg`}`
+  const filename = /^[a-f0-9]{40}$/i.test(v) ? `${v}.jpg` : v
+  if (!/^[^/\\?#]+\.(?:jpe?g|png|webp)$/i.test(filename)) return ''
+  return `https://shared.fastly.steamstatic.com/community_assets/images/apps/${encodeURIComponent(appId)}/${encodeURIComponent(filename)}`
 }
 
 async function fetchWithTimeout(url: string, timeoutMs: number = 12000): Promise<Response> {
