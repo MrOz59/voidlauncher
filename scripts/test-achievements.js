@@ -9,12 +9,14 @@ const Module = require('node:module')
 const userData = fs.mkdtempSync(path.join(os.tmpdir(), 'void-achievements-'))
 const originalLoad = Module._load
 const originalFetch = global.fetch
+let language = 'en'
+let apiKey = ''
 let schema, appIds
 try {
   Module._load = function (request, parent, isMain) {
     if (request === 'electron') return { app: { getPath: () => userData } }
-    if (request === '../db') return { getSetting: () => '' }
-    if (request === '../i18nMain') return { getUiLanguage: () => 'en' }
+    if (request === '../db') return { getSetting: key => key === 'steam_web_api_key' ? apiKey : '' }
+    if (request === '../i18nMain') return { getUiLanguage: () => language }
     return originalLoad.call(this, request, parent, isMain)
   }
   schema = require('../dist/main/achievements/schema.js')
@@ -76,11 +78,38 @@ test('parallel loads share the same network request and a failed refresh preserv
   assert.equal(schema.isDegradedAchievementSchema(first), false)
   const file = path.join(userData, 'achievement-schemas', '620-english.json')
   const before = fs.readFileSync(file, 'utf8')
+  assert.deepEqual(await schema.getAchievementSchema('620'), first)
+  assert.equal(requests, 2)
   global.fetch = async () => new Response('', { status: 403 })
   const stale = await schema.getAchievementSchema('620', { forceRefresh: true })
   assert.deepEqual(stale, first)
   assert.equal(schema.isDegradedAchievementSchema(stale), true)
   assert.equal(fs.readFileSync(file, 'utf8'), before)
+})
+
+test('localized Web API schema uses English fallback and fetches rarity once', async t => {
+  apiKey = 'test-key'
+  language = 'pt-BR'
+  t.after(() => { apiKey = ''; language = 'en' })
+  const requests = []
+  global.fetch = async input => {
+    const url = new URL(input)
+    requests.push(url.pathname)
+    if (url.pathname.includes('GetGlobalAchievementPercentages')) return json(globalStats)
+    const achievements = url.searchParams.get('l') === 'brazilian'
+      ? [{ name: 'ACH_A', displayName: 'Primeira', hidden: 0 }]
+      : [{ name: 'ACH_A', displayName: 'First', description: 'English description', hidden: 1 },
+         { name: 'ACH_B', displayName: 'Secret', hidden: 1 }]
+    return json({ game: { availableGameStats: { achievements } } })
+  }
+  const items = await schema.getAchievementSchema('622')
+  assert.deepEqual(items, [
+    { id: 'ACH_A', name: 'Primeira', description: 'English description', hidden: false, percent: 12.5 },
+    { id: 'ACH_B', name: 'Secret', hidden: true, percent: 0 }
+  ])
+  assert.deepEqual(await schema.getAchievementSchema('622'), items)
+  assert.equal(requests.length, 3)
+  assert.equal(requests.filter(url => url.includes('GetGlobalAchievementPercentages')).length, 1)
 })
 
 test('global fallback keeps real IDs without caching a degraded result', async () => {

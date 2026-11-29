@@ -225,63 +225,46 @@ async function fetchGlobalAchievementPercentagesList(steamAppId: string): Promis
   }
 }
 
-async function fetchGlobalAchievementPercentages(steamAppId: string): Promise<Map<string, number>> {
-  const items = await fetchGlobalAchievementPercentagesList(steamAppId)
-  return new Map(items.map((it) => [it.name, it.percent]))
+// JSON omits undefined properties. Use the same shape for live and cached items.
+function steamSchemaItem(
+  id: string,
+  name: string,
+  description: string,
+  iconUrl: string,
+  hidden: unknown,
+  percent?: number
+): AchievementSchemaItem {
+  const item: AchievementSchemaItem = { id, name: name || id }
+  if (description) item.description = description
+  if (iconUrl) item.iconUrl = iconUrl
+  if (typeof hidden === 'boolean') item.hidden = hidden
+  else if (hidden === 0 || hidden === 1) item.hidden = Boolean(hidden)
+  if (percent !== undefined) item.percent = percent
+  return item
 }
 
 async function fetchSteamWebApiSchema(steamAppId: string, apiKey: string, language: string): Promise<AchievementSchemaItem[]> {
   console.log(`[Schema] Fetching Steam Web API schema for appid=${steamAppId}`)
 
-  const [localized, en, percentages] = await Promise.all([
+  const [localized, en] = await Promise.all([
     fetchSteamWebApiSchemaForLanguage(steamAppId, apiKey, language),
-    language === 'english' ? Promise.resolve(new Map<string, any>()) : fetchSteamWebApiSchemaForLanguage(steamAppId, apiKey, 'english'),
-    fetchGlobalAchievementPercentages(steamAppId)
+    language === 'english' ? Promise.resolve(new Map<string, any>()) : fetchSteamWebApiSchemaForLanguage(steamAppId, apiKey, 'english')
   ])
 
-  console.log(`[Schema] Steam Web API results: ${language}=${localized.size}, EN=${en.size}, percentages=${percentages.size}`)
+  console.log(`[Schema] Steam Web API results: ${language}=${localized.size}, EN=${en.size}`)
 
-  // Prefer the configured language, then English.
-  const merged = new Map<string, AchievementSchemaItem>()
-
-  const processEntry = (apiName: string, entry: any, isPrimary: boolean) => {
-    const id = String(apiName || '').trim()
-    if (!id) return
-
-    const displayName = String(entry?.displayName || '').trim()
-    const description = String(entry?.description || '').trim()
-    const icon = entry?.icon ? formatSteamCdnIconUrl(steamAppId, String(entry.icon)) : ''
-    const percent = percentages.get(id)
-    const hidden = entry?.hidden != null ? Boolean(entry.hidden) : undefined
-
-    const existing = merged.get(id)
-    if (!existing) {
-      merged.set(id, {
-        id,
-        name: displayName || id,
-        description: description || undefined,
-        iconUrl: icon || undefined,
-        percent: Number.isFinite(percent) ? percent : undefined,
-        hidden
-      })
-    } else if (!isPrimary) {
-      // Fill missing from secondary language
-      merged.set(id, {
-        ...existing,
-        name: existing.name === id ? displayName || id : existing.name,
-        description: existing.description || description || undefined,
-        iconUrl: existing.iconUrl || icon || undefined,
-        percent: existing.percent ?? (Number.isFinite(percent) ? percent : undefined),
-        hidden: existing.hidden ?? hidden
-      })
-    }
+  const items: AchievementSchemaItem[] = []
+  for (const id of new Set([...localized.keys(), ...en.keys()])) {
+    const primary = localized.get(id)
+    const fallback = en.get(id)
+    const localizedName = String(primary?.displayName || '').trim()
+    const name = localizedName && localizedName !== id ? localizedName : String(fallback?.displayName || '').trim()
+    const description = String(primary?.description || '').trim() || String(fallback?.description || '').trim()
+    const icon = formatSteamCdnIconUrl(steamAppId, primary?.icon) || formatSteamCdnIconUrl(steamAppId, fallback?.icon)
+    const hidden = primary?.hidden ?? fallback?.hidden
+    items.push(steamSchemaItem(id, name, description, icon, hidden))
   }
-
-  // Process localized entries first, then English.
-  for (const [name, entry] of localized) processEntry(name, entry, true)
-  for (const [name, entry] of en) processEntry(name, entry, false)
-
-  return Array.from(merged.values())
+  return items
 }
 
 // ========================================
@@ -299,14 +282,14 @@ export function parsePlayerServiceSchema(appId: string, payload: any): Achieveme
     const rate = String(entry?.player_percent_unlocked ?? '').trim().replace(',', '.')
     const percent = rate ? Number(rate) : NaN
     const hidden = entry?.hidden
-    items.set(id.toUpperCase(), {
+    items.set(id.toUpperCase(), steamSchemaItem(
       id,
-      name: String(entry?.localized_name || '').trim() || id,
-      description: String(entry?.localized_desc || '').trim() || undefined,
-      iconUrl: formatSteamCdnIconUrl(appId, String(entry?.icon || '')) || undefined,
-      percent: Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : undefined,
-      hidden: typeof hidden === 'boolean' ? hidden : hidden === 0 || hidden === 1 ? Boolean(hidden) : undefined
-    })
+      String(entry?.localized_name || '').trim(),
+      String(entry?.localized_desc || '').trim(),
+      formatSteamCdnIconUrl(appId, entry?.icon),
+      hidden,
+      Number.isFinite(percent) && percent >= 0 && percent <= 100 ? percent : undefined
+    ))
   }
   return [...items.values()]
 }
@@ -384,11 +367,11 @@ async function loadAchievementSchema(clean: string, language: string, opts?: { m
   const p = path.join(schemasDir(), `${clean}-${language}.json`)
   const raw = (safeReadJson(p) || safeReadJson(schemaPath(clean))) as CachedSchema | null
   // v2 HTML schemas could contain incorrectly paired IDs.
-  const cached = raw?.steamAppId === clean && raw.parserVersion === SCHEMA_CACHE_VERSION &&
+  const cached = raw?.steamAppId === clean && raw.language === language && raw.parserVersion === SCHEMA_CACHE_VERSION &&
     Array.isArray(raw.items) && raw.items.length > 0 ? raw : null
   const apiKey = steamWebApiKey()
   if (!opts?.forceRefresh) {
-    if (cached && cached.language === language && Date.now() - cached.fetchedAt <= maxAgeMs) return cached.items
+    if (cached && Date.now() - cached.fetchedAt <= maxAgeMs) return cached.items
     const failure = recentFailures.get(key)
     if (failure && Date.now() - failure.at < 60_000) return failure.items
   }
@@ -409,8 +392,13 @@ async function loadAchievementSchema(clean: string, language: string, opts?: { m
   }
   if (items.length) {
     const global = await fetchGlobalAchievementPercentagesList(clean)
-    const found = new Set(items.map(item => item.id.toUpperCase()))
-    const missing = global.filter(entry => !found.has(entry.name.toUpperCase()))
+    const byId = new Map(items.map(item => [item.id.toUpperCase(), item]))
+    const missing: GlobalAchievementPercent[] = []
+    for (const entry of global) {
+      const item = byId.get(entry.name.toUpperCase())
+      if (item) item.percent ??= entry.percent
+      else missing.push(entry)
+    }
     if (!missing.length) {
       try {
         fs.mkdirSync(schemasDir(), { recursive: true })
