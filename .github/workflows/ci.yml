@@ -31,6 +31,8 @@ jobs:
       - run: npm run typecheck
       - name: Steam achievement regression tests
         run: node --test scripts/test-achievements.js
+      - name: Verify tool release asset selection
+        run: node scripts/test-release-assets.js
       - name: Verify platform-specific Legendary packaging
         run: node --test scripts/test-platform-tools.js
       - name: Install integrity regression tests

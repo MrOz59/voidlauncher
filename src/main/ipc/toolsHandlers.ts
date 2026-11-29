@@ -14,7 +14,7 @@ import {
   winetricksAvailable
 } from '../protonManager'
 import { ensureLegendaryAvailable, resolveLegendaryBinary, runLegendary } from '../legendary'
-import { assetNamesHostArch, assetRunsOnHost } from '../utils/releaseAssets'
+import { assetNamesHostArch, assetRunsOnHost, selectGeProtonArchive } from '../utils/releaseAssets'
 import { ensureLudusaviAvailable, resolveLudusaviBinary, runLudusavi } from '../ludusavi'
 import { findEosOverlayInstallPath, isEosOverlayPathValid } from '../utils'
 import { resolveAppIconPath } from '../appIcon'
@@ -433,7 +433,8 @@ async function getEosOverlayInfo(): Promise<EosOverlayInfo> {
 }
 
 function releaseCacheFile(tool: ManagedTool): string {
-  return path.join(app.getPath('userData'), 'cache', 'tool-releases', `${tool}.json`)
+  const filename = tool === 'proton-ge' ? `${tool}-${process.arch}.json` : `${tool}.json`
+  return path.join(app.getPath('userData'), 'cache', 'tool-releases', filename)
 }
 
 function readReleaseCache(tool: ManagedTool): { releases: ReleaseInfo[]; fetchedAt?: string } | null {
@@ -500,14 +501,13 @@ function listInstalledProton(provider: ProtonProvider) {
 
 function selectAsset(release: any, tool: ManagedTool): { name?: string; url?: string } {
   const assets = Array.isArray(release?.assets) ? release.assets : []
-  const names = assets.map((asset: any) => ({
+  const names: { name: string; url: string }[] = assets.map((asset: any) => ({
     name: String(asset?.name || ''),
     url: String(asset?.browser_download_url || '')
   })).filter((asset: any) => asset.name && asset.url)
 
   if (tool === 'proton-ge') {
-    const asset = names.find((a: any) => /ge-proton.*\.tar\.gz$/i.test(a.name) && !/sha|sum|sig/i.test(a.name))
-    return asset || {}
+    return selectGeProtonArchive(names, release.tag_name) || {}
   }
 
   if (tool === 'proton-cachyos') {
@@ -583,7 +583,7 @@ async function fetchGithubReleases(tool: ManagedTool, limit = 12): Promise<Relea
         downloadUrl: asset.url
       }
     })
-    .filter((release: ReleaseInfo) => release.tag)
+    .filter((release: ReleaseInfo) => release.tag && (tool !== 'proton-ge' || release.downloadUrl))
 }
 
 async function listGithubReleases(tool: ManagedTool, limit = 12, options?: { force?: boolean }): Promise<{ releases: ReleaseInfo[]; fromCache?: boolean; warning?: string }> {
@@ -640,7 +640,7 @@ async function installProtonRuntime(provider: ProtonProvider, version: string): 
 
   const listed = await listGithubReleases(provider, 20, { force: false })
   const releases = listed.releases
-  const release = releases.find(r => r.tag === version || r.name === version) || releases[0]
+  const release = version === 'latest' ? releases[0] : releases.find(r => r.tag === version || r.name === version)
   if (!release?.downloadUrl || !release.assetName) return { success: false, error: 'Release do Proton sem asset compativel.' }
 
   const tmpRoot = fs.mkdtempSync(path.join(os.tmpdir(), `voidlauncher-${provider}-`))
