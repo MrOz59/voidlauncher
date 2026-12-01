@@ -89,6 +89,7 @@ import { notifyDownloadComplete } from './desktopNotifications.js'
 import { resolveAppIconPath } from './appIcon.js'
 import { monitorEventLoopDelay } from 'perf_hooks'
 import { registerAllIpcHandlers } from './ipc/index.js'
+import { applyBandwidthLimits } from './bandwidthSettings.js'
 import { launcherCommand } from './gameShortcuts.js'
 import { syncGameShortcuts } from './gameShortcutSync.js'
 import { parseLaunchGameUrl, setPendingLaunch } from './launchRequests.js'
@@ -1350,6 +1351,8 @@ app.whenReady().then(async () => {
 
   // Create system tray
   createTray()
+
+  applyBandwidthLimits()
 
   // Initialize cloud saves setting
   const cloudSavesEnabled = getSetting('cloud_saves_enabled') !== 'false'

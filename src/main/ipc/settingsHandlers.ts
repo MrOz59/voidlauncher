@@ -7,6 +7,8 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { getSetting, setSetting } from '../db'
+import { normalizeLimitKbps } from '../bandwidth'
+import { applyBandwidthLimits, readBandwidthLimits } from '../bandwidthSettings'
 import { automaticShortcuts, setAutomaticShortcuts } from '../gameShortcutSync'
 import * as drive from '../drive'
 import {
@@ -416,6 +418,7 @@ export const registerSettingsHandlers: IpcHandlerRegistrar = (ctx: IpcContext) =
       const autoExtract = getSetting('auto_extract') !== 'false'
       const autoUpdate = getSetting('auto_update') === 'true'
       const parallelDownloads = clampInt(getSetting('parallel_downloads'), 1, 10, 3)
+      const { downloadKbps: downloadLimitKbps, uploadKbps: uploadLimitKbps } = readBandwidthLimits()
       const steamWebApiKey = String(getSetting('steam_web_api_key') || '').trim()
       const achievementSchemaBaseUrl = String(getSetting('achievement_schema_base_url') || '').trim()
       const isLinuxPlatform = process.platform === 'linux'
@@ -459,6 +462,8 @@ export const registerSettingsHandlers: IpcHandlerRegistrar = (ctx: IpcContext) =
           autoExtract,
           autoUpdate,
           parallelDownloads,
+          downloadLimitKbps,
+          uploadLimitKbps,
           autoGameShortcuts: automaticShortcuts(),
           steamWebApiKey,
           achievementSchemaBaseUrl,
@@ -485,6 +490,11 @@ export const registerSettingsHandlers: IpcHandlerRegistrar = (ctx: IpcContext) =
       if (typeof settings.autoExtract === 'boolean') setSetting('auto_extract', settings.autoExtract ? 'true' : 'false')
       if (typeof settings.autoUpdate === 'boolean') setSetting('auto_update', settings.autoUpdate ? 'true' : 'false')
       if (settings.parallelDownloads !== undefined) setSetting('parallel_downloads', String(clampInt(settings.parallelDownloads, 1, 10, 3)))
+      if (settings.downloadLimitKbps !== undefined || settings.uploadLimitKbps !== undefined) {
+        if (settings.downloadLimitKbps !== undefined) setSetting('download_limit_kbps', String(normalizeLimitKbps(settings.downloadLimitKbps)))
+        if (settings.uploadLimitKbps !== undefined) setSetting('upload_limit_kbps', String(normalizeLimitKbps(settings.uploadLimitKbps)))
+        applyBandwidthLimits()
+      }
       if (typeof settings.steamWebApiKey === 'string') setSetting('steam_web_api_key', settings.steamWebApiKey.trim())
       if (typeof settings.achievementSchemaBaseUrl === 'string') {
         setSetting('achievement_schema_base_url', normalizeOptionalHttpUrl(settings.achievementSchemaBaseUrl, ''))

@@ -4,6 +4,7 @@ import path from 'path'
 import readline from 'readline'
 import { app } from 'electron'
 import http from 'http'
+import { normalizeLimitKbps, type BandwidthLimits } from './bandwidth'
 
 // Minimal JSON-RPC-ish line protocol over stdin/stdout.
 // This is intentionally small: start/pause/resume/remove/status.
@@ -22,6 +23,8 @@ export interface TorrentProgress {
   hasMetadata?: boolean
   paused?: boolean
   errorMessage?: string | null
+  /** Part of the download that is archives, when the agent can tell. */
+  archiveBytes?: number
 }
 
 type RpcRequest = { id: number; method: string; params?: any }
@@ -38,6 +41,7 @@ class LibtorrentUnavailableError extends Error {
 type RpcClient = {
   start(): Promise<void>
   call(method: string, params?: any, timeoutMs?: number): Promise<any>
+  applyLimits(): Promise<void>
 }
 
 type ActiveTorrent = {
@@ -52,6 +56,9 @@ type ActiveTorrent = {
 }
 
 export type TorrentDownloadMode = 'all' | 'updates'
+
+/** In KB/s, 0 meaning unlimited. Kept here so every agent start picks it up. */
+let speedLimits: BandwidthLimits = { downloadKbps: 0, uploadKbps: 0 }
 
 const activeTorrents = new Map<string, ActiveTorrent>()
 
@@ -215,6 +222,9 @@ class LibtorrentRpcClient {
 
     this.starting = new Promise<void>((resolve, reject) => {
       const childEnv: NodeJS.ProcessEnv = { ...process.env }
+      // Agents built before set_limits existed only read these.
+      if (speedLimits.downloadKbps > 0) childEnv.OF_TORRENT_DOWNLOAD_LIMIT = String(speedLimits.downloadKbps * 1024)
+      if (speedLimits.uploadKbps > 0) childEnv.OF_TORRENT_UPLOAD_LIMIT = String(speedLimits.uploadKbps * 1024)
 
       // Try standalone binary first (preferred - no Python needed)
       const standaloneBinary = getStandaloneBinaryPath()
@@ -309,7 +319,8 @@ class LibtorrentRpcClient {
       proc.stderr.on('data', (b) => { stderr += String(b || '') })
 
       // Probe the sidecar.
-      this.call('ping', {}).then(() => {
+      this.call('ping', {}).then(async () => {
+        if (speedLimits.downloadKbps > 0 || speedLimits.uploadKbps > 0) await this.applyLimits()
         resolve()
       }).catch((e) => {
         const err = e instanceof Error ? e : new Error(String(e))
@@ -323,6 +334,16 @@ class LibtorrentRpcClient {
     })
 
     return this.starting
+  }
+
+  /** Does nothing while the agent is stopped: it is told again when it starts. */
+  async applyLimits(): Promise<void> {
+    if (!this.proc) return
+    try {
+      await this.call('set_limits', { download: speedLimits.downloadKbps * 1024, upload: speedLimits.uploadKbps * 1024 }, 5000)
+    } catch (err: any) {
+      console.warn('[torrent-agent] Could not change the speed limits:', err?.message || err)
+    }
   }
 
   async call(method: string, params?: any, timeoutMs = 30000): Promise<any> {
@@ -549,6 +570,23 @@ class TransmissionRpcClient {
     return this.starting
   }
 
+  async applyLimits(): Promise<void> {
+    if (!this.daemon) return
+    try {
+      await this.request({
+        method: 'session-set',
+        arguments: {
+          'speed-limit-down': speedLimits.downloadKbps,
+          'speed-limit-down-enabled': speedLimits.downloadKbps > 0,
+          'speed-limit-up': speedLimits.uploadKbps,
+          'speed-limit-up-enabled': speedLimits.uploadKbps > 0
+        }
+      })
+    } catch (err: any) {
+      console.warn('[torrent-agent] Could not change the speed limits:', err?.message || err)
+    }
+  }
+
   async call(method: string, params?: any, _timeoutMs?: number): Promise<any> {
     await this.start()
 
@@ -756,6 +794,11 @@ class FallbackRpcClient implements RpcClient {
 
     await this.fallback.start()
     this.selected = this.fallback
+    await this.fallback.applyLimits()
+  }
+
+  async applyLimits(): Promise<void> {
+    await this.selected?.applyLimits()
   }
 
   async call(method: string, params?: any, timeoutMs?: number): Promise<any> {
@@ -765,6 +808,15 @@ class FallbackRpcClient implements RpcClient {
 }
 
 const rpc: RpcClient = new FallbackRpcClient()
+
+/** Takes effect on downloads already running. */
+export async function setTorrentSpeedLimits(limits: BandwidthLimits): Promise<void> {
+  speedLimits = {
+    downloadKbps: normalizeLimitKbps(limits.downloadKbps),
+    uploadKbps: normalizeLimitKbps(limits.uploadKbps)
+  }
+  await rpc.applyLimits()
+}
 
 export function isTorrentActive(torrentId: string): boolean {
   return activeTorrents.has(torrentId)
@@ -904,7 +956,8 @@ export async function downloadTorrent(
           statusMessage: typeof st?.statusMessage === 'string' ? st.statusMessage : undefined,
           hasMetadata: typeof st?.hasMetadata === 'boolean' ? st.hasMetadata : undefined,
           paused: typeof st?.paused === 'boolean' ? st.paused : undefined,
-          errorMessage: typeof st?.errorMessage === 'string' ? st.errorMessage : undefined
+          errorMessage: typeof st?.errorMessage === 'string' ? st.errorMessage : undefined,
+          archiveBytes: typeof st?.archiveBytes === 'number' ? st.archiveBytes : undefined
         }
         onProgress?.(normalizedProgress, details)
 

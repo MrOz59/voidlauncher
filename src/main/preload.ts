@@ -44,6 +44,15 @@ type GameLaunchStatusPayload = {
   failureAnalysis?: LaunchFailureAnalysisPayload
 }
 
+type DownloadWarningPayload = {
+  code: string
+  stage?: 'download' | 'extract'
+  title?: string
+  path?: string
+  requiredGb?: number
+  freeGb?: number
+}
+
 type PrefixJobStatusPayload = {
   gameUrl: string
   status: 'starting' | 'progress' | 'done' | 'error'
@@ -295,8 +304,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('download-complete', handler)
   },
 
-  onDownloadWarning: (cb: (data: { code: string; freeGb?: number; thresholdGb?: number }) => void) => {
-    const handler = (_event: IpcRendererEvent, data: { code: string; freeGb?: number; thresholdGb?: number }) => cb(data)
+  onDownloadWarning: (cb: (data: DownloadWarningPayload) => void) => {
+    const handler = (_event: IpcRendererEvent, data: DownloadWarningPayload) => cb(data)
     ipcRenderer.on('download-warning', handler)
     return () => ipcRenderer.removeListener('download-warning', handler)
   },

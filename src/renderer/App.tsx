@@ -245,10 +245,14 @@ export default function App() {
   useEffect(() => {
     const off = window.electronAPI.onDownloadWarning?.((data) => {
       if (data?.code !== 'low-disk-space') return
-      toast.error(t('downloads.warning.lowDiskSpace', {
-        free: String(data.freeGb ?? '?'),
-        threshold: String(data.thresholdGb ?? '?')
-      }))
+      toast.error(
+        t('downloads.warning.lowDiskSpaceTitle', { title: data.title || t('downloads.gameFallback') }),
+        t(`downloads.warning.lowDiskSpace.${data.stage === 'extract' ? 'extract' : 'download'}`, {
+          required: String(data.requiredGb ?? '?'),
+          free: String(data.freeGb ?? '?'),
+          path: data.path || ''
+        })
+      )
     })
     return () => { off?.() }
   }, [t, toast])
