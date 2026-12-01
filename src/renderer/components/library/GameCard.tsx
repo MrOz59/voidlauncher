@@ -83,7 +83,7 @@ export function GameCard({
 
   const isPrefixing = prefixState?.status === 'starting' || prefixState?.status === 'progress'
   const isLaunching = launchState?.status === 'starting' || launchState?.status === 'running'
-  const isError = launchState?.status === 'error' || (launchState?.status === 'exited' && launchState?.code != null && Number(launchState.code) !== 0)
+  const isError = launchState?.status === 'error' || Boolean(launchState?.failureAnalysis) || (launchState?.status === 'exited' && launchState?.code != null && Number(launchState.code) !== 0)
   const isSyncing = syncState?.status === 'syncing'
   const canOpenLogs = Boolean(launchState?.protonLogPath || launchState?.stderrTail || isLaunching || isError)
 
@@ -98,7 +98,9 @@ export function GameCard({
         : isLaunching
           ? (launchState?.message || (launchState?.status === 'running' ? t('library.card.running') : t('library.launch.starting')))
           : isError
-            ? (launchState?.code != null ? t('library.card.launchFailedWithCode', { code: launchState.code }) : t('library.card.launchFailed'))
+            ? (launchState?.failureAnalysis
+                ? t('library.card.launchProblemDetected')
+                : launchState?.code != null ? t('library.card.launchFailedWithCode', { code: launchState.code }) : t('library.card.launchFailed'))
             : ''
 
   // Update menu position when opened

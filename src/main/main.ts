@@ -536,6 +536,7 @@ type GameLaunchStatusPayload = {
   startedAt?: number
   stderrTail?: string
   protonLogPath?: string
+  failureAnalysis?: import('../shared/launchDiagnostics').LaunchFailureAnalysis
 }
 
 function sendGameLaunchStatus(payload: GameLaunchStatusPayload) {

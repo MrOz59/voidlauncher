@@ -46,6 +46,8 @@ import {
 } from '../utils'
 import { extractOnlineFixOverlayIds, findAndReadOnlineFixIni } from '../utils/onlinefixIni'
 import { ensureLegendaryAvailable } from '../legendary'
+import { QUICK_EXIT_MS, analyzeQuickLaunchFailure, type LaunchFailureAnalysis } from '../../shared/launchDiagnostics'
+import { clearRecentLaunchFailure, getRecentLaunchFailure, rememberLaunchFailure } from '../launchDiagnosticsStore'
 
 const LIVE_LOG_MAX_CHARS = 300_000
 const LIVE_LOG_HEAD_CHARS = 80_000
@@ -134,6 +136,81 @@ function buildProtonLogSnapshot(record?: RunningGameProc, logPath?: string | nul
     updatedAt: record?.liveLogUpdatedAt || Date.now(),
     hasProcessOutput: !!(processHead || processTail),
     hasProtonLog: !!fileParts
+  }
+}
+
+/** Output still in the pipes when a process exits; a crash writes its reason last. */
+const STDIO_FLUSH_MS = 500
+
+/**
+ * Processes the user asked to stop. Keyed by the process and not stored on the
+ * running-game record, which is copied on every refresh and may already be gone
+ * by the time the exit is handled.
+ */
+const stoppedByUser = new WeakSet<object>()
+
+/** Resolves when the output ends, or soon: a surviving child keeps the pipes open. */
+function waitForStdioFlush(child: any): Promise<void> {
+  return new Promise((resolve) => {
+    const timer = setTimeout(resolve, STDIO_FLUSH_MS)
+    child.once('close', () => {
+      clearTimeout(timer)
+      resolve()
+    })
+  })
+}
+
+/** Proton only writes its log while logging is on, so the file may be from an older run. */
+function isLogFromThisRun(logPath: string | undefined, startedAt: number): logPath is string {
+  try {
+    return Boolean(logPath) && fs.statSync(logPath as string).mtimeMs >= startedAt - 1000
+  } catch {
+    return false
+  }
+}
+
+/** Looks at a process that just exited and remembers what it finds for the log viewer and the support report. */
+async function captureLaunchFailure(options: {
+  gameUrl: string
+  child: any
+  getRecord: () => RunningGameProc | undefined
+  startedAt: number
+  durationMs: number
+  code: number | null
+  signal: string | null
+  stdioFlushed: Promise<void>
+  getStderrTail: () => string
+  protonLogPath?: string
+  handedOff?: boolean
+  handoffRuledOut?: boolean
+}): Promise<LaunchFailureAnalysis | undefined> {
+  const { gameUrl, child, durationMs } = options
+  // Checked before reading anything: a normal session ends here.
+  if (durationMs > QUICK_EXIT_MS || options.handedOff || stoppedByUser.has(child)) return undefined
+
+  // The exit handler still has to release the game after this, so a problem in
+  // the diagnosis must not leave it marked as running.
+  try {
+    await options.stdioFlushed
+    const logPath = isLogFromThisRun(options.protonLogPath, options.startedAt) ? options.protonLogPath : undefined
+    const record = options.getRecord()
+    const snapshot = buildProtonLogSnapshot(record && { ...record, protonLogPath: undefined }, logPath, LIVE_LOG_MAX_CHARS)
+    const logText = snapshot.text || options.getStderrTail()
+
+    const analysis = analyzeQuickLaunchFailure({
+      durationMs,
+      exitCode: options.code,
+      signal: options.signal,
+      output: logText,
+      stoppedByUser: stoppedByUser.has(child),
+      handoffRuledOut: options.handoffRuledOut
+    }) || undefined
+
+    if (analysis) rememberLaunchFailure({ gameUrl, capturedAt: Date.now(), analysis, logText, logPath: logPath || null })
+    return analysis
+  } catch (err: any) {
+    console.warn('[Launch] Failed to analyze the exit:', err?.message || err)
+    return undefined
   }
 }
 
@@ -706,6 +783,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
       }
 
       sendGameLaunchStatus({ gameUrl, status: 'starting' })
+      clearRecentLaunchFailure(gameUrl)
       console.log('[Launch] ========================================')
       console.log('[Launch] Requested launch for:', gameUrl)
 
@@ -1113,7 +1191,10 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
         child.on('exit', async (code: number, signal: string) => {
           console.log('[Launch] 🏁 Process exited with code:', code, 'signal:', signal)
 
-          const earlyExit = Date.now() - launchStartedAt < 20000
+          const exitDurationMs = Date.now() - launchStartedAt
+          const stdioFlushed = waitForStdioFlush(child)
+          const recordAtExit = runningGames.get(gameUrl)
+          const earlyExit = exitDurationMs < 20000 && !stoppedByUser.has(child)
           let handoffPid: number | null = null
           if (earlyExit && process.platform === 'linux') {
             handoffPid = await waitForHandoffPid({
@@ -1159,7 +1240,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
           }
           
           // Cleanup overlay IPC using the session ID stored in runningGames
-          const gameInfo = runningGames.get(gameUrl)
+          const gameInfo = runningGames.get(gameUrl) || recordAtExit
           if (gameInfo?.overlaySessionId) {
             try {
               removeOverlayServer(gameInfo.overlaySessionId)
@@ -1169,6 +1250,22 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
             }
           }
           
+          // Before the record goes: late output is still appended to it.
+          const failureAnalysis = await captureLaunchFailure({
+            gameUrl,
+            child,
+            getRecord: () => runningGames.get(gameUrl) || recordAtExit,
+            startedAt: launchStartedAt,
+            durationMs: exitDurationMs,
+            code: effectiveCode,
+            signal: effectiveSignal,
+            stdioFlushed,
+            getStderrTail: () => stderrTail,
+            protonLogPath,
+            handedOff: Boolean(handoffPid || handoffNoPid),
+            handoffRuledOut: earlyExit && process.platform === 'linux'
+          })
+
           // Clear current game PID to switch notifications back to desktop
           setCurrentGamePid(null)
           
@@ -1188,7 +1285,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
             }
           }
           const exitMsg = handoffNoPid ? 'Launcher finalizado; o jogo pode ter continuado.' : undefined
-          sendGameLaunchStatus({ gameUrl, status: 'exited', code: effectiveCode, signal: effectiveSignal, stderrTail: mergedTail, protonLogPath, message: exitMsg })
+          sendGameLaunchStatus({ gameUrl, status: 'exited', code: effectiveCode, signal: effectiveSignal, stderrTail: mergedTail, protonLogPath, message: exitMsg, failureAnalysis })
 
           // Backup saves after exit
           try {
@@ -1268,6 +1365,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
           // start the game; it just means no extra arguments.
         }
 
+        const launchStartedAt = Date.now()
         child = spawn(exePath, nativeArgs, {
           env: nativeEnv,
           cwd: installDir,
@@ -1305,9 +1403,21 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
 
         child.on('exit', async (code: number, signal: string) => {
           console.log('[Launch] 🏁 Process exited with code:', code, 'signal:', signal)
-          
+          const recordAtExit = runningGames.get(gameUrl)
+          const failureAnalysis = await captureLaunchFailure({
+            gameUrl,
+            child,
+            getRecord: () => runningGames.get(gameUrl) || recordAtExit,
+            startedAt: launchStartedAt,
+            durationMs: Date.now() - launchStartedAt,
+            code,
+            signal,
+            stdioFlushed: waitForStdioFlush(child),
+            getStderrTail: () => stderrTail
+          })
+
           // Cleanup overlay IPC using the session ID stored in runningGames
-          const gameInfo = runningGames.get(gameUrl)
+          const gameInfo = runningGames.get(gameUrl) || recordAtExit
           if (gameInfo?.overlaySessionId) {
             try {
               removeOverlayServer(gameInfo.overlaySessionId)
@@ -1322,7 +1432,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
           
           try { runningGames.delete(gameUrl) } catch {}
           try { achievementsManager.stopWatching(gameUrl) } catch {}
-          sendGameLaunchStatus({ gameUrl, status: 'exited', code, signal, stderrTail })
+          sendGameLaunchStatus({ gameUrl, status: 'exited', code, signal, stderrTail, failureAnalysis })
 
           // Backup saves after exit
           try {
@@ -1467,7 +1577,11 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
         if (refreshed.entry) runningGames.set(gameUrl, refreshed.entry)
       }
       const verifiedEntry = runningGames.get(gameUrl)
-      sendGameLaunchStatus({ gameUrl, status: 'running', pid: verifiedEntry?.pid || child.pid, protonLogPath, message: 'Em execução' })
+      // A process that died while the overlay was being set up has already
+      // reported its exit; saying "running" now would overwrite the diagnosis.
+      if (verifiedEntry) {
+        sendGameLaunchStatus({ gameUrl, status: 'running', pid: verifiedEntry.pid || child.pid, protonLogPath, message: 'Em execução' })
+      }
 
       return { success: true }
 
@@ -1492,6 +1606,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
       }
 
       sendGameLaunchStatus({ gameUrl, status: 'starting', message: 'Parando jogo...', pid: entry.pid })
+      if (entry.child) stoppedByUser.add(entry.child)
 
       // First try a graceful stop
       for (const pid of initialPids) killProcessTreeBestEffort(pid, 'SIGTERM')
@@ -1527,9 +1642,22 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
       const logPath = typeof payload?.logPath === 'string' ? payload.logPath.trim() : ''
       const maxChars = Math.max(8_192, Math.min(Number(payload?.maxChars) || LIVE_LOG_MAX_CHARS, 1_000_000))
       const record = gameUrl ? runningGames.get(gameUrl) : undefined
+      const recentFailure = gameUrl ? getRecentLaunchFailure(gameUrl) : null
 
-      if (!record && !logPath) {
+      if (!record && !logPath && !recentFailure) {
         return { success: false, error: 'Nenhum log disponível para este jogo.', errorCode: 'no-log-available' }
+      }
+
+      if (!record && recentFailure) {
+        return {
+          success: true,
+          text: trimToHeadAndTailChars(recentFailure.logText, maxChars),
+          live: false,
+          logPath: recentFailure.logPath || logPath || null,
+          updatedAt: recentFailure.capturedAt,
+          hasProcessOutput: Boolean(recentFailure.logText),
+          hasProtonLog: Boolean(recentFailure.logPath)
+        }
       }
 
       return buildProtonLogSnapshot(record, logPath || undefined, maxChars)

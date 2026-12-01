@@ -1,5 +1,18 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
+// Keep preload self-contained. Importing a type from src/shared changes
+// TypeScript's inferred rootDir and makes it emit dist-preload/main/preload.js,
+// while Electron intentionally loads dist-preload/preload.js.
+type LaunchFailureAnalysisPayload = {
+  quickFailure: true
+  durationMs: number
+  exitCode: number | null
+  signal: string | null
+  primaryCode: string
+  findings: Array<{ code: string; severity: 'error' | 'warning'; evidence?: string }>
+  analyzedAt: number
+}
+
 type DownloadProgressPayload = {
   url?: string
   magnet?: string
@@ -28,6 +41,7 @@ type GameLaunchStatusPayload = {
   message?: string
   stderrTail?: string
   protonLogPath?: string
+  failureAnalysis?: LaunchFailureAnalysisPayload
 }
 
 type PrefixJobStatusPayload = {
@@ -200,6 +214,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getGames: () => ipcRenderer.invoke('get-games'),
   getGameDiagnostics: (gameUrl: string) => ipcRenderer.invoke('get-game-diagnostics', gameUrl),
   repairGameDiagnostics: (gameUrl: string) => ipcRenderer.invoke('repair-game-diagnostics', gameUrl),
+  exportGameSupportBundle: (gameUrl: string) => ipcRenderer.invoke('export-game-support-bundle', gameUrl),
   launchGame: (gameUrl: string) => ipcRenderer.invoke('launch-game', gameUrl),
   stopGame: (gameUrl: string, force?: boolean) => ipcRenderer.invoke('stop-game', gameUrl, force),
   deleteGame: (gameUrl: string) => ipcRenderer.invoke('delete-game', gameUrl),

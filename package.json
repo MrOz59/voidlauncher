@@ -36,6 +36,8 @@
     "test:store-parser": "tsc -p tsconfig.build.json && node scripts/test-store-parser.js",
     "test:hardware-compatibility": "tsc -p tsconfig.build.json && node scripts/test-hardware-compatibility.js",
     "test:steam-compatibility": "tsc -p tsconfig.build.json && node scripts/test-steam-compatibility.js",
+    "test:launch-diagnostics": "tsc -p tsconfig.build.json && node --test scripts/test-launch-diagnostics.js",
+    "test:support-report": "tsc -p tsconfig.build.json && node --test scripts/test-support-report.js",
     "test:store-comments": "tsc -p tsconfig.build.json && node --test scripts/test-store-comments.js",
     "test:security": "tsc -p tsconfig.build.json && node --test scripts/test-cookie-security.js",
     "test:exe-detection": "tsc -p tsconfig.build.json && node scripts/test-exe-detection.js",

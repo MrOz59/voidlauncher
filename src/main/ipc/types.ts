@@ -4,6 +4,7 @@
 import type { BrowserWindow } from 'electron'
 import type { AchievementsManager } from '../achievements/manager'
 import type { LauncherTask } from '../taskManager'
+import type { LaunchFailureAnalysis } from '../../shared/launchDiagnostics'
 
 // ============================================================================
 // Payload Types
@@ -53,6 +54,7 @@ export type GameLaunchStatusPayload = {
   startedAt?: number
   stderrTail?: string
   protonLogPath?: string
+  failureAnalysis?: LaunchFailureAnalysis
 }
 
 export type CloudSavesStatusPayload = {

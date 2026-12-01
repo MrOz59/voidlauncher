@@ -2560,6 +2560,84 @@ body {
   flex-direction: column;
 }
 
+.launch-failure-modal {
+  width: min(680px, 100%);
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+.launch-failure-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px;
+}
+
+.launch-failure-header h3 { margin: 3px 0 6px; color: #f9fafb; }
+.launch-failure-header p:last-child { margin: 0; color: #aeb6c3; font-size: 13px; line-height: 1.5; }
+.launch-failure-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.launch-failure-findings { display: flex; flex-direction: column; gap: 9px; }
+.launch-failure-finding {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 11px;
+  border: 1px solid rgba(245, 158, 11, 0.24);
+  background: rgba(245, 158, 11, 0.07);
+  color: #fbbf24;
+}
+.launch-failure-finding--error { border-color: rgba(248, 113, 113, 0.28); background: rgba(239, 68, 68, 0.07); color: #f87171; }
+.launch-failure-finding strong { display: block; color: #f3f4f6; font-size: 13px; }
+.launch-failure-finding p { margin: 4px 0 0; color: #c4cad4; font-size: 12px; line-height: 1.5; }
+.launch-failure-finding code {
+  display: block;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+  color: #b9c2d0;
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 11px;
+}
+.launch-failure-disclaimer { margin: 0; color: #8f98a8; font-size: 11px; line-height: 1.5; }
+.launch-failure-actions { display: flex; justify-content: flex-end; gap: 9px; flex-wrap: wrap; }
+.launch-failure-actions .btn { display: inline-flex; align-items: center; gap: 7px; }
+.support-export-message {
+  padding: 9px 11px;
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  border-radius: 9px;
+  background: rgba(34, 197, 94, 0.08);
+  color: #bbf7d0;
+  font-size: 12px;
+}
+.support-export-message.is-error { border-color: rgba(248, 113, 113, 0.28); background: rgba(239, 68, 68, 0.08); color: #fecaca; }
+
+.diagnostic-support-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 13px;
+  border: 1px solid rgba(96, 165, 250, 0.22);
+  border-radius: 10px;
+  background: rgba(59, 130, 246, 0.07);
+}
+.diagnostic-support-panel > div { min-width: 0; }
+.diagnostic-support-panel strong { display: block; color: #e5e7eb; font-size: 13px; }
+.diagnostic-support-panel span { display: block; margin-top: 4px; color: #9ca3af; font-size: 11px; line-height: 1.45; }
+.diagnostic-support-panel .config-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; }
+
 .config-modal-body {
   padding: 20px;
   display: flex;
