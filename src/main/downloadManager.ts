@@ -530,7 +530,7 @@ type DownloadRow = {
   status?: string | null
 }
 
-function resolveDefaultGamesPath(): string {
+export function resolveGamesRoot(): string {
   const configured = String(getSetting('games_path') || '').trim()
   if (configured) return path.isAbsolute(configured) ? configured : path.resolve(process.cwd(), configured)
 
@@ -1001,7 +1001,7 @@ async function startGameDownloadInternal(
 
   // Downloads and games are configurable via settings.
   const downloadsPath = resolveDefaultDownloadPath()
-  const gamesPath = resolveDefaultGamesPath()
+  const gamesPath = resolveGamesRoot()
   fs.mkdirSync(downloadsPath, { recursive: true })
   fs.mkdirSync(gamesPath, { recursive: true })
 

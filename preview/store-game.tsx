@@ -5,7 +5,7 @@
  *
  * `#comments` opens that tab; `?guest=1` drops the comment form the way the
  * site does for a signed-out reader; `?empty=1` shows a thread with nothing in
- * it yet.
+ * it yet; `?lowdisk=1` leaves too little free space for the game.
  */
 import React from 'react'
 import { createRoot } from 'react-dom/client'
@@ -16,6 +16,7 @@ import '../src/renderer/App.css'
 
 const guest = location.search.includes('guest')
 const empty = location.search.includes('empty')
+const lowDisk = location.search.includes('lowdisk')
 
 const item = {
   id: '18237',
@@ -98,7 +99,58 @@ const requirementRows = (tier: 'minimum' | 'recommended') => [
       genres: ['RPG', 'Adventure', 'Open World'],
       developers: ['Awaken Realms'],
       releaseDate: '23 May, 2025',
-      requirements: { minimum: requirementRows('minimum'), recommended: requirementRows('recommended') }
+      requirements: { minimum: requirementRows('minimum'), recommended: requirementRows('recommended') },
+      steamCompatibility: {
+        source: 'valve',
+        steamOs: {
+          category: 'playable', categoryCode: 2,
+          items: [{ displayType: 3, token: '#SteamOS_TestResult_GameStartupFunctional' }]
+        },
+        deck: {
+          category: 'verified', categoryCode: 3,
+          items: [{ displayType: 4, token: '#SteamDeckVerified_TestResult_DefaultConfigurationIsPerformant' }]
+        }
+      }
+    }
+  }),
+  storeCheckHardwareCompatibility: async () => ({
+    success: true,
+    compatibility: {
+      status: 'recommended',
+      ...(lowDisk ? { lowStorage: { requiredGb: 31, freeGb: 12.6 } } : {}),
+      profile: {
+        platform: 'win32',
+        architecture: 'x64',
+        osLabel: 'Microsoft Windows 11',
+        cpu: { brand: 'AMD Ryzen 7 5800X', logicalCores: 16, physicalCores: 8 },
+        memoryGb: 31.9,
+        graphics: [{ vendor: 'NVIDIA', model: 'NVIDIA GeForce RTX 3070', vramGb: 8 }],
+        storageFreeGb: 246
+      },
+      minimum: {
+        status: 'pass', passCount: 6, failCount: 0, unknownCount: 1,
+        checks: [
+          { index: 0, component: 'architecture', status: 'pass', required: 'Requires a 64-bit processor and operating system', detected: 'x64' },
+          { index: 1, component: 'os', status: 'pass', required: 'Windows 10 64-bit', detected: 'Microsoft Windows 11' },
+          { index: 2, component: 'cpu', status: 'pass', required: 'i5 8th gen or AMD equivalent', detected: 'AMD Ryzen 7 5800X' },
+          { index: 3, component: 'memory', status: 'pass', required: '12 GB RAM', detected: '31.9 GB' },
+          { index: 4, component: 'gpu', status: 'pass', required: 'GTX 1060 6GB or AMD equivalent', detected: 'NVIDIA GeForce RTX 3070' },
+          { index: 5, component: 'directx', status: 'unknown', required: 'Version 11' },
+          { index: 6, component: 'storage', status: 'pass', required: '31 GB available space', detected: '246 GB' }
+        ]
+      },
+      recommended: {
+        status: 'pass', passCount: 6, failCount: 0, unknownCount: 1,
+        checks: [
+          { index: 0, component: 'architecture', status: 'pass', required: 'Requires a 64-bit processor and operating system', detected: 'x64' },
+          { index: 1, component: 'os', status: 'pass', required: 'Windows 10/11 (64-bit)', detected: 'Microsoft Windows 11' },
+          { index: 2, component: 'cpu', status: 'pass', required: 'i7 13th gen', detected: 'AMD Ryzen 7 5800X' },
+          { index: 3, component: 'memory', status: 'pass', required: '16 GB RAM', detected: '31.9 GB' },
+          { index: 4, component: 'gpu', status: 'pass', required: 'RTX 2070 Super', detected: 'NVIDIA GeForce RTX 3070' },
+          { index: 5, component: 'directx', status: 'unknown', required: 'Version 11' },
+          { index: 6, component: 'storage', status: 'pass', required: '31 GB available space', detected: '246 GB' }
+        ]
+      }
     }
   }),
   storeTranslateInstructions: async () => ({ success: true, translated: false }),

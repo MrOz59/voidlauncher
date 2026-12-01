@@ -34,6 +34,8 @@
     "start": "electron .",
     "test:scraper": "node scripts/test-scraper-dist.js",
     "test:store-parser": "tsc -p tsconfig.build.json && node scripts/test-store-parser.js",
+    "test:hardware-compatibility": "tsc -p tsconfig.build.json && node scripts/test-hardware-compatibility.js",
+    "test:steam-compatibility": "tsc -p tsconfig.build.json && node scripts/test-steam-compatibility.js",
     "test:store-comments": "tsc -p tsconfig.build.json && node --test scripts/test-store-comments.js",
     "test:security": "tsc -p tsconfig.build.json && node --test scripts/test-cookie-security.js",
     "test:exe-detection": "tsc -p tsconfig.build.json && node scripts/test-exe-detection.js",
@@ -92,7 +94,8 @@
     "node-unrar-js": "^2.0.2",
     "open": "^9.0.0",
     "react": "^18.2.0",
-    "react-dom": "^18.2.0"
+    "react-dom": "^18.2.0",
+    "systeminformation": "^5.33.11"
   },
   "optionalDependencies": {
     "archiver": "^7.0.1",

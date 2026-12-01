@@ -141,6 +141,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('store-translate-instructions', { url, instructions, language, force }),
   storeGameMetadata: (url: string, title: string, steamAppId?: string) =>
     ipcRenderer.invoke('store-game-metadata', { url, title, steamAppId }),
+  storeCheckHardwareCompatibility: (requirements: {
+    minimum?: Array<{ label?: string; value: string }>
+    recommended?: Array<{ label?: string; value: string }>
+  }) => ipcRenderer.invoke('store-check-hardware-compatibility', { requirements }),
   storeGameComments: (url: string, page?: number, force?: boolean) =>
     ipcRenderer.invoke('store-game-comments', { url, page, force }),
   storePostComment: (url: string, text: string) => ipcRenderer.invoke('store-post-comment', { url, text }),

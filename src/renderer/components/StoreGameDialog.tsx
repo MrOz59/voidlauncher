@@ -1,11 +1,18 @@
 import React, { useEffect, useRef, useState } from 'react'
-import { AlertCircle, AlertTriangle, BookOpen, Check, ChevronLeft, ChevronRight, Download, Images, Languages, Loader2, MessageSquare, PlayCircle, RotateCcw, X } from 'lucide-react'
+import { AlertCircle, AlertTriangle, BookOpen, Check, ChevronLeft, ChevronRight, CircleCheck, CircleHelp, CircleX, Download, Images, Languages, Loader2, MessageSquare, PlayCircle, RotateCcw, X } from 'lucide-react'
 import { useI18n } from '../i18n'
 import { useToast } from './ToastHost'
 import { ipcErrorText } from '../../shared/ipcErrors'
 import { useModalA11y } from '../hooks/useModalA11y'
 import StoreGameComments from './StoreGameComments'
 import type { StoreItem, LibraryEntry } from './StoreNextTab'
+import type {
+  GameRequirements as StoreGameRequirements,
+  HardwareCompatibilityResult,
+  HardwareCompatibilityStatus,
+  RequirementCheckStatus
+} from '../../shared/hardwareCompatibility'
+import type { SteamCompatibility, SteamCompatibilityCategory } from '../../shared/steamCompatibility'
 
 type StoreGameDetails = {
   url: string
@@ -36,13 +43,7 @@ type StoreGameMetadata = {
   releaseDate?: string
   trailer?: { name?: string; thumbnail?: string; hls?: string; webm?: string; mp4?: string }
   requirements?: StoreGameRequirements
-}
-
-/** What the machine needs, as Steam's own store page states it. */
-type StoreRequirementRow = { label?: string; value: string }
-type StoreGameRequirements = {
-  minimum?: StoreRequirementRow[]
-  recommended?: StoreRequirementRow[]
+  steamCompatibility?: SteamCompatibility
 }
 
 /**
@@ -55,6 +56,30 @@ type GalleryItem =
 
 /** Minimum first: it is the question a player actually asks of this list. */
 const REQUIREMENT_TIERS = ['minimum', 'recommended'] as const
+
+const VERDICT_ICONS = { pass: CircleCheck, fail: CircleX, unknown: CircleHelp }
+
+const HARDWARE_VERDICTS: Record<HardwareCompatibilityStatus, RequirementCheckStatus> = {
+  recommended: 'pass', minimum: 'pass', 'below-minimum': 'fail', unknown: 'unknown'
+}
+
+const VALVE_VERDICTS: Record<SteamCompatibilityCategory, RequirementCheckStatus> = {
+  verified: 'pass', playable: 'pass', unsupported: 'fail', unknown: 'unknown'
+}
+
+function VerdictIcon({ verdict, size }: { verdict: RequirementCheckStatus; size: number }) {
+  const Icon = VERDICT_ICONS[verdict]
+  return <Icon size={size} aria-hidden="true" />
+}
+
+/** SteamOS speaks for more machines than the Deck, but a real verdict beats an empty one. */
+function pickValveRating(compatibility?: SteamCompatibility) {
+  const ratings = (['steamOs', 'deck'] as const).flatMap((target) => {
+    const rating = compatibility?.[target]
+    return rating ? [{ target, rating }] : []
+  })
+  return ratings.find(({ rating }) => rating.category !== 'unknown') ?? ratings[0]
+}
 
 /**
  * The game page, composed rather than mirrored.
@@ -79,6 +104,8 @@ export default function StoreGameDialog({
 
   const [details, setDetails] = useState<StoreGameDetails | null>(null)
   const [metadata, setMetadata] = useState<StoreGameMetadata | null>(null)
+  const [compatibility, setCompatibility] = useState<HardwareCompatibilityResult | null>(null)
+  const [compatibilityLoading, setCompatibilityLoading] = useState(false)
   const [loading, setLoading] = useState(true)
   const [error, setError] = useState<string | null>(null)
   const [downloading, setDownloading] = useState(false)
@@ -118,6 +145,26 @@ export default function StoreGameDialog({
 
     return () => { disposed = true }
   }, [item.url, item.title, reloadKey, t])
+
+  useEffect(() => {
+    const requirements = metadata?.requirements
+    if (!requirements) {
+      setCompatibility(null)
+      setCompatibilityLoading(false)
+      return
+    }
+
+    let disposed = false
+    setCompatibility(null)
+    setCompatibilityLoading(true)
+    window.electronAPI.storeCheckHardwareCompatibility(requirements).then((res) => {
+      if (!disposed && res?.success && res.compatibility) setCompatibility(res.compatibility)
+    }).catch(() => {}).finally(() => {
+      if (!disposed) setCompatibilityLoading(false)
+    })
+
+    return () => { disposed = true }
+  }, [metadata?.requirements])
 
   useEffect(() => {
     const instructions = details?.instructions
@@ -204,6 +251,7 @@ export default function StoreGameDialog({
     bodyRef.current?.scrollTo({ top: 0 })
   }
   const requirements = metadata?.requirements
+  const valveCompatibility = pickValveRating(metadata?.steamCompatibility)
   const release = metadata?.releaseDate || details?.releaseDate || (item.publishedAt ? new Date(item.publishedAt).toLocaleDateString(language) : undefined)
   const facts: Array<[string, string]> = [
     [t('storeNext.detail.version'), loading ? '…' : details?.version || t('storeNext.card.noVersion')],
@@ -299,20 +347,85 @@ export default function StoreGameDialog({
               </div>
             ))}
           </dl>
+          {valveCompatibility && (
+            <div className="store-next-valve-compatibility-block">
+              <h4 className="store-next-section-title">{t('storeNext.valveCompatibility.title')}</h4>
+              <div className={`store-next-valve-compatibility is-${valveCompatibility.rating.category}`}>
+                <VerdictIcon verdict={VALVE_VERDICTS[valveCompatibility.rating.category]} size={20} />
+                <div>
+                  <span className="store-next-valve-compatibility-target">
+                    {t(`storeNext.valveCompatibility.target.${valveCompatibility.target}`)} · Valve
+                  </span>
+                  <strong>{t(`storeNext.valveCompatibility.category.${valveCompatibility.rating.category}`)}</strong>
+                  <span>{t(`storeNext.valveCompatibility.hint.${valveCompatibility.rating.category}`)}</span>
+                </div>
+              </div>
+              <p className="store-next-source">{t('storeNext.valveCompatibility.disclaimer')}</p>
+            </div>
+          )}
           {requirements && (
             <div className="store-next-requirements-block">
               <h4 className="store-next-section-title">{t('storeNext.detail.requirements')}</h4>
+              {(compatibilityLoading || compatibility) && (
+                <div
+                  className={`store-next-compatibility ${compatibility ? `is-${compatibility.status}` : 'is-loading'}`}
+                  role="status"
+                >
+                  <div className="store-next-compatibility-summary">
+                    {compatibility
+                      ? <VerdictIcon verdict={HARDWARE_VERDICTS[compatibility.status]} size={19} />
+                      : <Loader2 size={19} className="of-spin" aria-hidden="true" />}
+                    <div>
+                      <strong>{t(`storeNext.compatibility.${compatibility ? compatibility.status : 'checking'}`)}</strong>
+                      {compatibility && <span>{t(`storeNext.compatibility.${compatibility.status}Hint`)}</span>}
+                    </div>
+                  </div>
+                  {compatibility && (
+                    <>
+                      <div className="store-next-detected-hardware" aria-label={t('storeNext.compatibility.detectedHardware')}>
+                        <span title={compatibility.profile.cpu.brand}>{compatibility.profile.cpu.brand}</span>
+                        {compatibility.profile.graphics.slice(0, 2).map((adapter) => (
+                          <span key={adapter.model} title={adapter.model}>{adapter.model}</span>
+                        ))}
+                        <span>{Math.round(compatibility.profile.memoryGb * 10) / 10} GB RAM</span>
+                      </div>
+                      {compatibility.lowStorage && (
+                        <p className="store-next-low-storage">
+                          {t('storeNext.compatibility.lowStorage', {
+                            required: Math.round(compatibility.lowStorage.requiredGb),
+                            free: Math.floor(compatibility.lowStorage.freeGb)
+                          })}
+                        </p>
+                      )}
+                      <p>{t('storeNext.compatibility.disclaimer')}</p>
+                    </>
+                  )}
+                </div>
+              )}
               <div className="store-next-requirements">
                 {REQUIREMENT_TIERS.filter((tier) => requirements[tier]?.length).map((tier) => (
                   <div key={tier} className="store-next-requirements-card">
                     <h5>{t(tier === 'minimum' ? 'storeNext.detail.requirementsMinimum' : 'storeNext.detail.requirementsRecommended')}</h5>
                     <dl>
-                      {requirements[tier]!.map((row, index) => (
-                        <div key={index}>
-                          {row.label && <dt>{row.label}</dt>}
-                          <dd className={row.label ? undefined : 'store-next-requirement-note'}>{row.value}</dd>
-                        </div>
-                      ))}
+                      {requirements[tier]!.map((row, index) => {
+                        const check = compatibility?.[tier]?.checks.find((entry) => entry.index === index)
+                        const checkTitle = check
+                          ? `${t(`storeNext.compatibility.check.${check.status}`)}${check.detected ? ` — ${t('storeNext.compatibility.detected', { value: check.detected })}` : ''}`
+                          : undefined
+                        return (
+                          <div key={index}>
+                            {row.label && <dt>{row.label}</dt>}
+                            <dd className={row.label ? undefined : 'store-next-requirement-note'}>
+                              <span>{row.value}</span>
+                              {check && (
+                                <span className={`store-next-requirement-check is-${check.status}`} role="img" title={checkTitle} aria-label={checkTitle}>
+                                  <VerdictIcon verdict={check.status} size={14} />
+                                </span>
+                              )}
+                            </dd>
+                          </div>
+                        )
+                      })}
                     </dl>
                   </div>
                 ))}

@@ -1,6 +1,8 @@
 /// <reference types="vite/client" />
 
 import type { StoreComment, StoreCommentsThread } from '../shared/storeComments'
+import type { GameRequirements, HardwareCompatibilityResult } from '../shared/hardwareCompatibility'
+import type { SteamCompatibility } from '../shared/steamCompatibility'
 
 type DownloadResult = { success: boolean; error?: string }
 type VersionResult =
@@ -201,7 +203,14 @@ declare global {
             minimum?: Array<{ label?: string; value: string }>
             recommended?: Array<{ label?: string; value: string }>
           }
+          steamCompatibility?: SteamCompatibility
         }
+        error?: string
+        errorCode?: string
+      }>
+      storeCheckHardwareCompatibility: (requirements: GameRequirements) => Promise<{
+        success: boolean
+        compatibility?: HardwareCompatibilityResult
         error?: string
         errorCode?: string
       }>
