@@ -47,6 +47,7 @@ import {
 import { extractOnlineFixOverlayIds, findAndReadOnlineFixIni } from '../utils/onlinefixIni'
 import { ensureLegendaryAvailable } from '../legendary'
 import { QUICK_EXIT_MS, analyzeQuickLaunchFailure, type LaunchFailureAnalysis } from '../../shared/launchDiagnostics'
+import { gameDesktopId, writeGameWindowEntry } from '../gameShortcuts'
 import { PLAY_TICK_MS, PlaySessions } from '../playSessions'
 import { clearRecentLaunchFailure, getRecentLaunchFailure, rememberLaunchFailure } from '../launchDiagnosticsStore'
 
@@ -478,56 +479,6 @@ function shouldPreferAutoExecutable(currentExe: string, candidateExe: string): b
   if (currentIsTinyStub && candidateIsRealGame && candidateLooksUnreal) return true
   if (!currentLooksUnreal && candidateLooksUnreal && candidateSize > currentSize * 4) return true
   return false
-}
-
-function gameDesktopId(gameUrl: string, title?: string | null): string {
-  const id = extractGameIdFromUrl(gameUrl) || slugify(title || gameUrl)
-  return `voidlauncher-game-${id}`.replace(/[^a-zA-Z0-9_.-]/g, '-')
-}
-
-function writeGameDesktopEntry(opts: {
-  gameUrl: string
-  title?: string | null
-  exePath?: string | null
-  appId?: string | null
-  icon?: string | null
-}) {
-  if (process.platform !== 'linux') return
-  try {
-    const desktopId = gameDesktopId(opts.gameUrl, opts.title)
-    const applicationsDir = path.join(os.homedir(), '.local', 'share', 'applications')
-    fs.mkdirSync(applicationsDir, { recursive: true })
-
-    const exeBase = opts.exePath ? path.basename(opts.exePath, path.extname(opts.exePath)) : desktopId
-    const startupClass = opts.appId && /^\d+$/.test(String(opts.appId))
-      ? `steam_app_${opts.appId}`
-      : exeBase
-
-    const icon = String(opts.icon || '').startsWith('file://')
-      ? decodeURIComponent(String(opts.icon).replace(/^file:\/\//, ''))
-      : 'voidlauncher'
-
-    const appImage = String(process.env.APPIMAGE || '').trim()
-    const execPath = appImage || process.execPath
-    const safeExec = execPath.replace(/"/g, '\\"')
-    const safeUrl = opts.gameUrl.replace(/"/g, '\\"')
-    const content = [
-      '[Desktop Entry]',
-      'Type=Application',
-      `Name=${opts.title || 'VoidLauncher Game'}`,
-      `Exec="${safeExec}" --launch-game-url "${safeUrl}"`,
-      `Icon=${icon}`,
-      `StartupWMClass=${startupClass}`,
-      `X-KDE-StartupWMClass=${startupClass}`,
-      `X-VoidLauncher-GameId=${desktopId}`,
-      'NoDisplay=true',
-      'Categories=Game;',
-      ''
-    ].join('\n')
-    fs.writeFileSync(path.join(applicationsDir, `${desktopId}.desktop`), content)
-  } catch (err) {
-    console.warn('[Launch] Failed to write per-game desktop entry:', err)
-  }
 }
 
 function withGameWindowIdentity(env: NodeJS.ProcessEnv, desktopId: string): NodeJS.ProcessEnv {
@@ -1064,12 +1015,10 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
           warnings: overlayPolicy.warnings
         })
 
-        writeGameDesktopEntry({
-          gameUrl,
-          title: game.title,
-          exePath,
-          appId: overlayPolicy.realSteamAppId || normalizeSteamId(detectedSteamAppId) || normalizeSteamId(steamAppId),
-          icon: game.image_url || null
+        writeGameWindowEntry({
+          ...game,
+          executable_path: exePath,
+          steam_app_id: overlayPolicy.realSteamAppId || normalizeSteamId(detectedSteamAppId) || normalizeSteamId(steamAppId)
         })
 
         let eosOverlayEnabled = false
@@ -1354,13 +1303,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
         const nativeEnv = withGameWindowIdentity(gameEnv, desktopId)
         console.log('[Launch] 🔑 Session:', overlaySessionId)
 
-        writeGameDesktopEntry({
-          gameUrl,
-          title: game.title,
-          exePath,
-          appId: game.steam_app_id || null,
-          icon: game.image_url || null
-        })
+        writeGameWindowEntry({ ...game, executable_path: exePath })
 
         // The same launch arguments the Proton path passes. A mod that takes
         // the player's name off the command line needs them wherever the game

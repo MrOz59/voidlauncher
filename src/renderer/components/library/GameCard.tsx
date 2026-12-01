@@ -1,9 +1,11 @@
 import React, { useRef, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Play, Trash2, RefreshCw, Folder, Library, AlertCircle, Settings, Download, Square, FileText, Trophy, Star, MoreVertical, Cloud } from 'lucide-react'
+import { Play, Trash2, RefreshCw, Folder, Library, AlertCircle, Settings, Download, Square, FileText, Trophy, Star, MoreVertical, Cloud, LayoutGrid } from 'lucide-react'
 import type { Game, LaunchState, PrefixJobState, SaveSyncJobState, AchievementProgress, UpdatingGameState, UpdateQueueState } from './types'
 import { hasUpdate } from './useFilteredGames'
 import { useI18n } from '../../i18n'
+import { ipcErrorText } from '../../../shared/ipcErrors'
+import { useToast } from '../ToastHost'
 
 export interface GameCardProps {
   game: Game
@@ -76,6 +78,9 @@ export function GameCard({
 }: GameCardProps) {
   const { t } = useI18n()
   const usage = usageSummary(game, t)
+  const toast = useToast()
+  // Unknown until the menu has been opened once, and for good where shortcuts are not supported.
+  const [hasShortcut, setHasShortcut] = useState<boolean | null>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const [menuPosition, setMenuPosition] = useState<{ bottom: number; left: number } | null>(null)
 
@@ -104,6 +109,27 @@ export function GameCard({
                 ? t('library.card.launchProblemDetected')
                 : launchState?.code != null ? t('library.card.launchFailedWithCode', { code: launchState.code }) : t('library.card.launchFailed'))
             : ''
+
+  useEffect(() => {
+    if (!isActionMenuOpen) return
+    let disposed = false
+    window.electronAPI.getGameShortcutStatus?.(game.url).then((res) => {
+      if (!disposed && res?.success && res.supported) setHasShortcut(Boolean(res.exists))
+    }).catch(() => {})
+    return () => { disposed = true }
+  }, [isActionMenuOpen, game.url])
+
+  const toggleShortcut = async () => {
+    const enabled = !hasShortcut
+    try {
+      const res = await window.electronAPI.setGameShortcut(game.url, enabled)
+      if (!res?.success) throw new Error(ipcErrorText(t, res))
+      setHasShortcut(enabled)
+      toast.success(t(enabled ? 'library.shortcut.created' : 'library.shortcut.removed', { title: game.title }))
+    } catch (err: any) {
+      toast.error(t('library.shortcut.failed'), err?.message || undefined)
+    }
+  }
 
   // Update menu position when opened
   useEffect(() => {
@@ -269,6 +295,13 @@ export function GameCard({
                   <Star size={16} fill={isFavorite ? 'currentColor' : 'none'} />
                   <span>{isFavorite ? t('library.card.removeFavorite') : t('library.card.addFavorite')}</span>
                 </button>
+
+                {hasShortcut !== null && !!game.install_path && (
+                  <button className="action-menu-item" onClick={() => { onCloseActionMenu(); void toggleShortcut() }}>
+                    <LayoutGrid size={16} />
+                    <span>{t(hasShortcut ? 'library.shortcut.remove' : 'library.shortcut.create')}</span>
+                  </button>
+                )}
 
                 {!!game.install_path && (
                   <button className="action-menu-item" onClick={() => { onCloseActionMenu(); onOpenFolder() }}>

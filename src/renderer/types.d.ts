@@ -415,6 +415,10 @@ declare global {
       // Navigation events from tray menu
       onNavigateToTab: (cb: (tab: string) => void) => (() => void)
       onNavigateToGame: (cb: (gameUrl: string) => void) => (() => void)
+      takeLaunchRequest: () => Promise<{ gameUrl: string; title: string; status: 'ready' | 'running' | 'missing' } | null>
+      onLaunchRequested: (cb: () => void) => (() => void)
+      getGameShortcutStatus: (gameUrl: string) => Promise<{ success: boolean; supported?: boolean; exists?: boolean; error?: string; errorCode?: string }>
+      setGameShortcut: (gameUrl: string, enabled: boolean) => Promise<{ success: boolean; exists?: boolean; error?: string; errorCode?: string }>
 
       // Drive
       driveAuth: () => Promise<{

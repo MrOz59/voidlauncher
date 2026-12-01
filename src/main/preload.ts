@@ -338,6 +338,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('navigate-to-tab', handler)
   },
 
+  takeLaunchRequest: () => ipcRenderer.invoke('take-launch-request'),
+  onLaunchRequested: (cb: () => void) => {
+    const handler = () => cb()
+    ipcRenderer.on('launch-requested', handler)
+    return () => ipcRenderer.removeListener('launch-requested', handler)
+  },
+  getGameShortcutStatus: (gameUrl: string) => ipcRenderer.invoke('game-shortcut-status', gameUrl),
+  setGameShortcut: (gameUrl: string, enabled: boolean) => ipcRenderer.invoke('set-game-shortcut', gameUrl, enabled),
+
   onNavigateToGame: (cb: (gameUrl: string) => void) => {
     const handler = (_event: IpcRendererEvent, gameUrl: string) => cb(gameUrl)
     ipcRenderer.on('navigate-to-game', handler)

@@ -120,7 +120,13 @@ const tabFixStyles = `
   .config-modal .config-tabs::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 999px; }
 `
 
-export default function LibraryTab() {
+type LibraryTabProps = {
+  /** A game to start as soon as the library has loaded. */
+  launchRequestUrl?: string | null
+  onLaunchRequestHandled?: () => void
+}
+
+export default function LibraryTab({ launchRequestUrl, onLaunchRequestHandled }: LibraryTabProps = {}) {
   const { t } = useI18n()
   // Core state
   const [games, setGames] = useState<Game[]>([])
@@ -296,6 +302,14 @@ export default function LibraryTab() {
       alert(err?.message || t('library.launch.failedGame'))
     }
   }, [t])
+
+  useEffect(() => {
+    if (!launchRequestUrl) return
+    const game = games.find(item => item.url === launchRequestUrl)
+    if (!game) return
+    onLaunchRequestHandled?.()
+    void playGame(game)
+  }, [launchRequestUrl, games, onLaunchRequestHandled, playGame])
 
   // Stop game
   const stopGame = useCallback(async (game: Game) => {

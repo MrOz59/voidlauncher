@@ -50,6 +50,8 @@ import { getRecentLaunchFailure } from '../launchDiagnosticsStore'
 import { buildSupportReport } from '../supportReport'
 import { getHardwareProfile } from '../store/hardwareProfile'
 import { tMain } from '../i18nMain'
+import type { ShortcutGame } from '../gameShortcuts'
+import { forgetGameShortcut, updateGameShortcut } from '../gameShortcutSync'
 
 // Helper to slugify strings
 function slugify(str: string): string {
@@ -837,6 +839,12 @@ async function collectGameDiagnostics(gameUrl: string, ctx: IpcContext) {
   }
 }
 
+function refreshShortcutInBackground(before: ShortcutGame | undefined) {
+  void updateGameShortcut(before).catch((err: any) => {
+    console.warn('[Shortcut] Could not update:', err?.message || err)
+  })
+}
+
 export const registerGameHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => {
   ipcMain.handle('get-games', async () => {
     try {
@@ -849,7 +857,7 @@ export const registerGameHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => {
 
   ipcMain.handle('delete-game', async (_event, url: string) => {
     try {
-      const game = getGame(url) as { install_path?: string } | undefined
+      const game = getGame(url) as (ShortcutGame & { install_path?: string }) | undefined
 
       // Delete game folder if it exists
       if (game?.install_path) {
@@ -877,6 +885,11 @@ export const registerGameHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => {
         }
       }
 
+      if (game) {
+        try { forgetGameShortcut(game) } catch (err: any) {
+          console.warn('[DeleteGame] Failed to remove shortcuts:', err?.message || err)
+        }
+      }
       deleteGame(url)
       return { success: true }
     } catch (err: any) {
@@ -1089,7 +1102,9 @@ export const registerGameHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => {
 
   ipcMain.handle('set-game-title', async (_event, gameUrl: string, title: string) => {
     try {
+      const before = getGame(gameUrl) as ShortcutGame | undefined
       updateGameInfo(gameUrl, { title })
+      refreshShortcutInBackground(before)
       ctx.fetchAndPersistBanner(gameUrl, title).catch(() => {})
       return { success: true }
     } catch (err: any) {
@@ -1587,7 +1602,9 @@ export const registerGameHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => {
         return { success: false, error: 'URL inválida (use http(s):// ou file://)', errorCode: 'url-scheme-invalid' }
       }
 
+      const before = getGame(gameUrl) as ShortcutGame | undefined
       updateGameInfo(gameUrl, { image_url: value })
+      refreshShortcutInBackground(before)
       return { success: true, imageUrl: value }
     } catch (err: any) {
       return { success: false, error: err?.message || 'Falha ao definir banner' }
@@ -1627,6 +1644,7 @@ export const registerGameHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => {
 
       const fileUrl = pathToFileURL(destPath).toString()
       updateGameInfo(gameUrl, { image_url: fileUrl })
+      refreshShortcutInBackground(game)
       return { success: true, imageUrl: fileUrl, path: destPath }
     } catch (err: any) {
       return { success: false, error: err?.message || 'Falha ao selecionar imagem' }

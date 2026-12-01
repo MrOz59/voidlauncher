@@ -89,6 +89,10 @@ import { notifyDownloadComplete } from './desktopNotifications.js'
 import { resolveAppIconPath } from './appIcon.js'
 import { monitorEventLoopDelay } from 'perf_hooks'
 import { registerAllIpcHandlers } from './ipc/index.js'
+import { launcherCommand } from './gameShortcuts.js'
+import { syncGameShortcuts } from './gameShortcutSync.js'
+import { parseLaunchGameUrl, setPendingLaunch } from './launchRequests.js'
+import { buildDesktopEntry } from './utils/desktopEntry.js'
 import type { IpcContext } from './ipc/types.js'
 import { taskId, upsertTask, type LauncherTask } from './taskManager.js'
 import {
@@ -119,10 +123,6 @@ if (process.platform === 'linux') {
   app.commandLine.appendSwitch('class', 'VoidLauncher')
 }
 
-function desktopEntryEscape(value: string): string {
-  return String(value || '').replace(/\\/g, '\\\\').replace(/\n/g, ' ')
-}
-
 function ensureLinuxDesktopEntry() {
   if (process.platform !== 'linux') return
 
@@ -132,21 +132,13 @@ function ensureLinuxDesktopEntry() {
 
     const applicationsDir = path.join(os.homedir(), '.local', 'share', 'applications')
     const desktopPath = path.join(applicationsDir, 'voidlauncher.desktop')
-    const execPath = app.isPackaged
-      ? process.execPath
-      : `${process.execPath} ${app.getAppPath()}`
-    const content = [
-      '[Desktop Entry]',
-      'Type=Application',
-      'Name=VoidLauncher',
-      'Comment=Desktop launcher and updater for online-fix.me games',
-      `Exec=${desktopEntryEscape(execPath)}`,
-      `Icon=${desktopEntryEscape(iconPath)}`,
-      'Terminal=false',
-      'Categories=Game;',
-      'StartupWMClass=VoidLauncher',
-      ''
-    ].join('\n')
+    const content = buildDesktopEntry({
+      name: 'VoidLauncher',
+      comment: 'Desktop launcher and updater for online-fix.me games',
+      exec: launcherCommand(),
+      icon: iconPath,
+      startupWmClass: 'VoidLauncher'
+    })
 
     fs.mkdirSync(applicationsDir, { recursive: true })
     const current = fs.existsSync(desktopPath) ? fs.readFileSync(desktopPath, 'utf8') : ''
@@ -179,6 +171,42 @@ try {
   if (userDataPath) app.setPath('userData', userDataPath)
 } catch {
   // ignore
+}
+
+/**
+ * Two launchers over one database and one torrent session overwrite each other,
+ * so the second hands its request to the first and leaves. The lock lives in
+ * userData, which is why it is taken only after that path is set.
+ */
+const requestedGameUrl = parseLaunchGameUrl(process.argv)
+const isPrimaryInstance =
+  process.env.OF_ALLOW_MULTIPLE_INSTANCES === '1' || app.requestSingleInstanceLock({ gameUrl: requestedGameUrl })
+
+if (!isPrimaryInstance) {
+  console.log('[Main] VoidLauncher is already running; handing over to it.')
+  app.exit(0)
+}
+
+setPendingLaunch(requestedGameUrl)
+
+app.on('second-instance', (_event, argv, _workingDirectory, data) => {
+  // Chromium may reorder argv on the way here; the data arrives as it was sent.
+  const gameUrl = parseLaunchGameUrl(['--launch-game-url', (data as { gameUrl?: string } | null)?.gameUrl]) || parseLaunchGameUrl(argv)
+  showMainWindow()
+  if (!gameUrl) return
+  setPendingLaunch(gameUrl)
+  mainWindow?.webContents.send('launch-requested')
+})
+
+function showMainWindow() {
+  if (!mainWindow || mainWindow.isDestroyed()) {
+    // Before the first window exists, startup is about to open it.
+    if (mainWindowOpened) void createMainWindow()
+    return
+  }
+  if (mainWindow.isMinimized()) mainWindow.restore()
+  mainWindow.show()
+  mainWindow.focus()
 }
 
 /**
@@ -255,6 +283,7 @@ async function resolveGameVersion(options: {
 }
 
 let mainWindow: BrowserWindow | null = null
+let mainWindowOpened = false
 let tray: Tray | null = null
 const TORRENT_PARTITION = 'persist:online-fix'
 
@@ -976,6 +1005,8 @@ async function prepareGamePrefixAfterInstall(gameUrl: string, title: string, ins
 
 async function notifyGameReadyAfterInstall(gameUrl: string, title: string, installPath: string, firstInstall = true) {
   const prefixReady = await prepareGamePrefixAfterInstall(gameUrl, title, installPath)
+  // By now the banner has usually arrived, so the icon can be made from it.
+  void syncGameShortcuts()
   // On first installation, locate existing native/Proton saves and compare
   // against the Drive snapshot before the first game launch. Never restore
   // over local data without an explicit choice and a recovery copy.
@@ -1170,6 +1201,7 @@ async function handleExternalDownload(url: string) {
 }
 
 async function createMainWindow() {
+  mainWindowOpened = true
   const preloadPath = isDevelopmentMode()
     ? path.join(__dirname, '../../dist-preload/preload.js')
     : path.join(__dirname, 'preload.js')
@@ -1305,6 +1337,7 @@ app.on('before-quit', () => {
 })
 
 app.whenReady().then(async () => {
+  if (!isPrimaryInstance) return
   registerStoreImageProtocol()
 
   session.defaultSession.setPermissionCheckHandler(() => false)
@@ -1512,7 +1545,7 @@ app.whenReady().then(async () => {
         })
         scanInstalledGamesFromDisk().catch((err) => {
           console.warn('Failed to scan installed games from disk', err)
-        })
+        }).finally(() => syncGameShortcuts())
 
         refreshInstalledGameSizesBestEffort().catch((err) => {
           console.warn('Failed to refresh installed game sizes', err)
@@ -1551,6 +1584,7 @@ app.whenReady().then(async () => {
   ipcMain.handle('scan-installed-games', async () => {
     try {
       const res = await scanInstalledGamesFromDisk()
+      void syncGameShortcuts()
       return { success: true, ...res }
     } catch (err: any) {
       return { success: false, error: err?.message || String(err) }

@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { AlertCircle, Bell, Folder, Download, HardDrive, RefreshCw, Gamepad2, Cloud, Globe, Info, Settings2, ChevronDown, Trash2, Key, Link, Monitor, FolderPlus, Check, X, CloudOff, Minimize2, Terminal, Shield, ExternalLink, Heart } from 'lucide-react'
+import { AlertCircle, Bell, Folder, Download, HardDrive, RefreshCw, Gamepad2, Cloud, Globe, Info, Settings2, ChevronDown, Trash2, Key, Link, Monitor, FolderPlus, Check, X, CloudOff, Minimize2, Terminal, Shield, ExternalLink, Heart, LayoutGrid } from 'lucide-react'
 import { useI18n, type SupportedLanguage } from '../i18n'
 import { useToast } from './ToastHost'
 import { ipcErrorText } from '../../shared/ipcErrors'
@@ -20,6 +20,7 @@ interface Settings {
   lanControllerUrl?: string
   cloudSavesEnabled: boolean
   minimizeToTray: boolean
+  autoGameShortcuts: boolean
   notificationsEnabled: boolean
 }
 
@@ -88,6 +89,7 @@ function settingsSnapshot(settings: Settings) {
     lanControllerUrl: String(settings.lanControllerUrl || '').trim(),
     cloudSavesEnabled: !!settings.cloudSavesEnabled,
     minimizeToTray: !!settings.minimizeToTray,
+    autoGameShortcuts: !!settings.autoGameShortcuts,
     notificationsEnabled: !!settings.notificationsEnabled
   })
 }
@@ -119,6 +121,7 @@ export default function SettingsTab({ onDirtyChange }: SettingsTabProps = {}) {
     lanControllerUrl: 'https://vpn.mroz.dev.br',
     cloudSavesEnabled: true,
     minimizeToTray: false,
+    autoGameShortcuts: false,
     notificationsEnabled: true,
   })
 
@@ -589,6 +592,31 @@ export default function SettingsTab({ onDirtyChange }: SettingsTabProps = {}) {
               </label>
             </div>
           </div>
+
+          {(platformInfo.platform === 'linux' || platformInfo.platform === 'win32') && (
+            <div className="settings-card-item">
+              <div className="settings-card-info">
+                <div className="settings-card-title">
+                  <LayoutGrid size={16} />
+                  {t('settings.autoShortcuts.title')}
+                </div>
+                <div className="settings-card-description">
+                  {t('settings.autoShortcuts.description')}
+                </div>
+              </div>
+              <div className="settings-card-control">
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    aria-label={t('settings.autoShortcuts.title')}
+                    checked={settings.autoGameShortcuts === true}
+                    onChange={(e) => setSettings({ ...settings, autoGameShortcuts: e.target.checked })}
+                  />
+                  <span className="settings-toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+          )}
 
           <div className="settings-card-item">
             <div className="settings-card-info">

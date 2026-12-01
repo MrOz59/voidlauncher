@@ -7,6 +7,7 @@ import fs from 'fs'
 import os from 'os'
 import path from 'path'
 import { getSetting, setSetting } from '../db'
+import { automaticShortcuts, setAutomaticShortcuts } from '../gameShortcutSync'
 import * as drive from '../drive'
 import {
   findProtonRuntime,
@@ -458,6 +459,7 @@ export const registerSettingsHandlers: IpcHandlerRegistrar = (ctx: IpcContext) =
           autoExtract,
           autoUpdate,
           parallelDownloads,
+          autoGameShortcuts: automaticShortcuts(),
           steamWebApiKey,
           achievementSchemaBaseUrl,
           protonDefaultRuntimePath,
@@ -514,6 +516,7 @@ export const registerSettingsHandlers: IpcHandlerRegistrar = (ctx: IpcContext) =
         setSetting('notifications_enabled', settings.notificationsEnabled ? 'true' : 'false')
         setNotificationsEnabled(settings.notificationsEnabled)
       }
+      if (typeof settings.autoGameShortcuts === 'boolean') setAutomaticShortcuts(settings.autoGameShortcuts)
       if (typeof settings.minimizeToTray === 'boolean') {
         setSetting('minimize_to_tray', settings.minimizeToTray ? 'true' : 'false')
       }
