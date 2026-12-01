@@ -643,6 +643,8 @@ export default function LibraryTab() {
         if (ok) {
           setTimeout(() => { void cloudSaves.runSaveSync(data.gameUrl, 'game_exited') }, 600)
         }
+        // Play time was just saved; the card should not wait for a reload to say so.
+        void window.electronAPI.getGames().then(res => { if (res.success) setGames(res.games || []) }).catch(() => {})
         if (data.failureAnalysis) {
           const game = gamesRef.current.find(item => item.url === data.gameUrl)
           setLaunchFailure({

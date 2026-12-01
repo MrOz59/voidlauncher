@@ -39,7 +39,9 @@ function usageSummary(
   if (minutes >= 60) parts.push(t('library.card.playtimeHours', { hours: Math.round(minutes / 60) }))
   else if (minutes > 0) parts.push(t('library.card.playtimeMinutes', { minutes }))
 
-  const played = game.last_played ? new Date(game.last_played) : null
+  // SQLite writes UTC without saying so, which Date would take for local time.
+  const lastPlayed = String(game.last_played || '')
+  const played = lastPlayed ? new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(lastPlayed) ? `${lastPlayed.replace(' ', 'T')}Z` : lastPlayed) : null
   if (played && !Number.isNaN(played.getTime())) {
     const days = Math.floor((Date.now() - played.getTime()) / 86400000)
     if (days <= 0) parts.push(t('library.card.lastPlayedToday'))

@@ -47,6 +47,7 @@ import {
 import { extractOnlineFixOverlayIds, findAndReadOnlineFixIni } from '../utils/onlinefixIni'
 import { ensureLegendaryAvailable } from '../legendary'
 import { QUICK_EXIT_MS, analyzeQuickLaunchFailure, type LaunchFailureAnalysis } from '../../shared/launchDiagnostics'
+import { PLAY_TICK_MS, PlaySessions } from '../playSessions'
 import { clearRecentLaunchFailure, getRecentLaunchFailure, rememberLaunchFailure } from '../launchDiagnosticsStore'
 
 const LIVE_LOG_MAX_CHARS = 300_000
@@ -770,6 +771,13 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
     sendCloudSavesStatus
   } = ctx
 
+  const playSessions = new PlaySessions({
+    addMinutes: updateGamePlayTime,
+    isRunning: (gameUrl) => runningGames.has(gameUrl)
+  })
+  setInterval(() => playSessions.tick(), PLAY_TICK_MS).unref()
+  app.on('before-quit', () => playSessions.flush())
+
   ipcMain.handle('launch-game', async (_event, gameUrl: string) => {
     try {
       const existing = runningGames.get(gameUrl)
@@ -1269,6 +1277,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
           // Clear current game PID to switch notifications back to desktop
           setCurrentGamePid(null)
           
+          playSessions.end(gameUrl)
           try { runningGames.delete(gameUrl) } catch {}
           try { achievementsManager.stopWatching(gameUrl) } catch {}
 
@@ -1430,6 +1439,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
           // Clear current game PID to switch notifications back to desktop
           setCurrentGamePid(null)
           
+          playSessions.end(gameUrl)
           try { runningGames.delete(gameUrl) } catch {}
           try { achievementsManager.stopWatching(gameUrl) } catch {}
           sendGameLaunchStatus({ gameUrl, status: 'exited', code, signal, stderrTail, failureAnalysis })
@@ -1497,6 +1507,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
           liveLogDroppedChars,
           liveLogUpdatedAt: Date.now()
         })
+        playSessions.start(gameUrl)
         pushLiveLog('launcher', `childPid: ${child.pid}`)
 
         // Set current game PID for notification routing
@@ -1512,14 +1523,6 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
             console.error('[Launch] Failed to start overlay IPC server:', err)
           }
         }
-
-        // Update play time
-        try {
-          const startedAt = runningGames.get(gameUrl)?.startedAt
-          const elapsedMs = startedAt ? (Date.now() - startedAt) : 0
-          const minutes = Math.max(0, Math.round(elapsedMs / 60000))
-          updateGamePlayTime(gameUrl, minutes)
-        } catch {}
 
         // Start achievement watcher
         try {
@@ -1600,6 +1603,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
       if (refreshed.entry) runningGames.set(gameUrl, refreshed.entry)
       const initialPids = getStopTargetPids(refreshed.entry || entry)
       if (!entry || initialPids.length === 0) {
+        playSessions.end(gameUrl)
         try { runningGames.delete(gameUrl) } catch {}
         try { achievementsManager.stopWatching(gameUrl) } catch {}
         return { success: false, error: 'Jogo não está em execução', errorCode: 'game-not-running' }
@@ -1622,6 +1626,7 @@ export const registerLaunchHandlers: IpcHandlerRegistrar = (ctx: IpcContext) => 
 
       remaining = getStopTargetPids(runningGames.get(gameUrl))
       if (remaining.length === 0) {
+        playSessions.end(gameUrl)
         try { runningGames.delete(gameUrl) } catch {}
         try { achievementsManager.stopWatching(gameUrl) } catch {}
         setCurrentGamePid(null)
