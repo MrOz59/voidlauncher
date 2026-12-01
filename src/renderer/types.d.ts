@@ -1,6 +1,9 @@
 /// <reference types="vite/client" />
 
 import type { StoreComment, StoreCommentsThread } from '../shared/storeComments'
+import type { GameRequirements, HardwareCompatibilityResult } from '../shared/hardwareCompatibility'
+import type { SteamCompatibility } from '../shared/steamCompatibility'
+import type { LaunchFailureAnalysis } from '../shared/launchDiagnostics'
 
 type DownloadResult = { success: boolean; error?: string }
 type VersionResult =
@@ -201,7 +204,14 @@ declare global {
             minimum?: Array<{ label?: string; value: string }>
             recommended?: Array<{ label?: string; value: string }>
           }
+          steamCompatibility?: SteamCompatibility
         }
+        error?: string
+        errorCode?: string
+      }>
+      storeCheckHardwareCompatibility: (requirements: GameRequirements) => Promise<{
+        success: boolean
+        compatibility?: HardwareCompatibilityResult
         error?: string
         errorCode?: string
       }>
@@ -287,6 +297,7 @@ declare global {
       getGames: () => Promise<{ success: boolean; games: any[]; error?: string }>
       getGameDiagnostics: (gameUrl: string) => Promise<{ success: boolean; diagnostics?: any; error?: string }>
       repairGameDiagnostics: (gameUrl: string) => Promise<{ success: boolean; diagnostics?: any; actions?: any[]; error?: string }>
+      exportGameSupportBundle: (gameUrl: string) => Promise<{ success: boolean; canceled?: boolean; path?: string; error?: string }>
       launchGame: (gameUrl: string) => Promise<{ success: boolean; error?: string }>
       stopGame: (gameUrl: string, force?: boolean) => Promise<{ success: boolean; error?: string }>
       deleteGame: (gameUrl: string) => Promise<{ success: boolean; error?: string }>
@@ -384,9 +395,9 @@ declare global {
       deleteDownload: (downloadId: number) => Promise<{ success: boolean; error?: string }>
       onGameVersionUpdate: (cb: (data: { url: string; latest?: string }) => void) => (() => void)
       onUpdateQueueStatus: (cb: (data: { running: boolean; queued: number; currentGameUrl?: string | null; lastError?: string | null; updatedAt: number }) => void) => (() => void)
-      onDownloadWarning: (cb: (data: { code: string; freeGb?: number; thresholdGb?: number }) => void) => () => void
+      onDownloadWarning: (cb: (data: { code: string; stage?: 'download' | 'extract'; title?: string; path?: string; requiredGb?: number; freeGb?: number }) => void) => () => void
       onDownloadDeleted: (cb: () => void) => (() => void)
-      onGameLaunchStatus: (cb: (data: { gameUrl: string; status: 'starting' | 'running' | 'exited' | 'error'; pid?: number; code?: number | null; signal?: string | null; message?: string; stderrTail?: string; protonLogPath?: string }) => void) => (() => void)
+      onGameLaunchStatus: (cb: (data: { gameUrl: string; status: 'starting' | 'running' | 'exited' | 'error'; pid?: number; code?: number | null; signal?: string | null; message?: string; stderrTail?: string; protonLogPath?: string; failureAnalysis?: LaunchFailureAnalysis }) => void) => (() => void)
       onPrefixJobStatus: (cb: (data: { gameUrl: string; status: 'starting' | 'progress' | 'done' | 'error'; message?: string; prefix?: string }) => void) => (() => void)
 
       // Cloud Saves (Ludusavi + Drive)
@@ -404,6 +415,10 @@ declare global {
       // Navigation events from tray menu
       onNavigateToTab: (cb: (tab: string) => void) => (() => void)
       onNavigateToGame: (cb: (gameUrl: string) => void) => (() => void)
+      takeLaunchRequest: () => Promise<{ gameUrl: string; title: string; status: 'ready' | 'running' | 'missing' } | null>
+      onLaunchRequested: (cb: () => void) => (() => void)
+      getGameShortcutStatus: (gameUrl: string) => Promise<{ success: boolean; supported?: boolean; exists?: boolean; error?: string; errorCode?: string }>
+      setGameShortcut: (gameUrl: string, enabled: boolean) => Promise<{ success: boolean; exists?: boolean; error?: string; errorCode?: string }>
 
       // Drive
       driveAuth: () => Promise<{

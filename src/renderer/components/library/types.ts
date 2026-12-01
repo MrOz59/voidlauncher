@@ -3,6 +3,7 @@
 import type { FixInput } from '../../../shared/fixInputs'
 import type { FixDownload } from '../../../shared/fixDownloads'
 import type { FixOs } from '../../../shared/fixOs'
+import type { LaunchFailureAnalysis } from '../../../shared/launchDiagnostics'
 
 export interface Game {
   id: number
@@ -99,6 +100,7 @@ export interface LaunchState {
   message?: string
   stderrTail?: string
   protonLogPath?: string
+  failureAnalysis?: LaunchFailureAnalysis
   updatedAt: number
 }
 

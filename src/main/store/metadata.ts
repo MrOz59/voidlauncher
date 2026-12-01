@@ -4,7 +4,9 @@ import path from 'path'
 import { resolveSteamAppIdByTitle } from '../achievements/steamAppId'
 import { getUiLanguage } from '../i18nMain'
 import { mapRequirements, type StoreGameRequirements } from './requirements'
+import { fetchSteamCompatibility } from './steamCompatibility'
 import { cleanStoreTitle } from './title'
+import type { SteamCompatibility } from '../../shared/steamCompatibility'
 
 export type { StoreGameRequirements, StoreRequirementRow } from './requirements'
 
@@ -24,7 +26,7 @@ const CACHE_TTL_MS = 7 * 24 * 60 * 60 * 1000
 const MISS_TTL_MS = 24 * 60 * 60 * 1000
 const REQUEST_TIMEOUT_MS = 15000
 /** Bump when a new field is read: a week-old file would otherwise never carry it. */
-const CACHE_SCHEMA_VERSION = 3
+const CACHE_SCHEMA_VERSION = 4
 
 export type StoreGameTrailer = {
   name?: string
@@ -51,9 +53,12 @@ export type StoreGameMetadata = {
   trailer?: StoreGameTrailer
   /** What the machine needs, as the store page states it. */
   requirements?: StoreGameRequirements
+  /** Valve's published SteamOS/Deck compatibility review. */
+  steamCompatibility?: SteamCompatibility
 }
 
-type CachedMetadata = { schema?: number; fetchedAt: number; metadata: StoreGameMetadata }
+/** `ttl` shortens the life of an entry that is missing a piece it may get later. */
+type CachedMetadata = { schema?: number; fetchedAt: number; ttl?: number; metadata: StoreGameMetadata }
 
 /** Steam names its languages; the launcher uses locale codes. */
 function steamLanguage(): string {
@@ -75,16 +80,16 @@ function readCache(file: string, ttl: number): StoreGameMetadata | null {
     if (!fs.existsSync(file)) return null
     const parsed = JSON.parse(fs.readFileSync(file, 'utf8')) as CachedMetadata
     if (parsed?.schema !== CACHE_SCHEMA_VERSION) return null
-    if (!parsed?.fetchedAt || Date.now() - parsed.fetchedAt > ttl) return null
+    if (!parsed?.fetchedAt || Date.now() - parsed.fetchedAt > Math.min(ttl, parsed.ttl ?? ttl)) return null
     return parsed.metadata
   } catch {
     return null
   }
 }
 
-function writeCache(file: string, metadata: StoreGameMetadata) {
+function writeCache(file: string, metadata: StoreGameMetadata, ttl?: number) {
   try {
-    const entry: CachedMetadata = { schema: CACHE_SCHEMA_VERSION, fetchedAt: Date.now(), metadata }
+    const entry: CachedMetadata = { schema: CACHE_SCHEMA_VERSION, fetchedAt: Date.now(), ...(ttl ? { ttl } : {}), metadata }
     fs.writeFileSync(file, JSON.stringify(entry, null, 2))
   } catch (err) {
     console.warn('[Store] Failed to cache game metadata:', err)
@@ -121,7 +126,7 @@ function pickTrailer(movies: unknown): StoreGameTrailer | undefined {
   return { name: String(movie?.name || '') || undefined, thumbnail: secure(movie?.thumbnail), hls, webm, mp4 }
 }
 
-function mapAppDetails(appId: string, data: any): StoreGameMetadata {
+function mapAppDetails(appId: string, data: any, steamCompatibility?: SteamCompatibility): StoreGameMetadata {
   const screenshots = Array.isArray(data?.screenshots)
     ? data.screenshots
         .map((shot: any) => String(shot?.path_full || shot?.path_thumbnail || ''))
@@ -146,13 +151,15 @@ function mapAppDetails(appId: string, data: any): StoreGameMetadata {
     publishers: Array.isArray(data?.publishers) ? data.publishers.slice(0, 3) : [],
     releaseDate: String(data?.release_date?.date || '') || undefined,
     trailer: pickTrailer(data?.movies),
-    requirements: mapRequirements(data)
+    requirements: mapRequirements(data),
+    steamCompatibility
   }
 }
 
-async function fetchAppDetails(appId: string, language: string): Promise<StoreGameMetadata> {
+async function fetchAppDetails(appId: string, language: string): Promise<{ metadata: StoreGameMetadata; ttl?: number }> {
   const controller = new AbortController()
   const timer = setTimeout(() => controller.abort(), REQUEST_TIMEOUT_MS)
+  const compatibilityRequest = fetchSteamCompatibility(appId, language)
 
   try {
     const url = `https://store.steampowered.com/api/appdetails?appids=${encodeURIComponent(appId)}&l=${language}`
@@ -161,9 +168,14 @@ async function fetchAppDetails(appId: string, language: string): Promise<StoreGa
 
     const payload = (await response.json()) as Record<string, { success?: boolean; data?: any }>
     const entry = payload?.[appId]
-    if (!entry?.success || !entry.data) return { source: 'none' }
+    if (!entry?.success || !entry.data) return { metadata: { source: 'none' } }
 
-    return mapAppDetails(appId, entry.data)
+    const compatibility = await compatibilityRequest
+    return {
+      metadata: mapAppDetails(appId, entry.data, compatibility ?? undefined),
+      // A review that failed to load would otherwise stay missing for a week.
+      ...(compatibility === undefined ? { ttl: MISS_TTL_MS } : {})
+    }
   } finally {
     clearTimeout(timer)
   }
@@ -189,8 +201,8 @@ export async function getStoreGameMetadata(options: {
   if (cached) return cached
 
   try {
-    const metadata = await fetchAppDetails(appId, language)
-    writeCache(file, metadata)
+    const { metadata, ttl } = await fetchAppDetails(appId, language)
+    writeCache(file, metadata, ttl)
     return metadata
   } catch (err: any) {
     console.warn('[Store] Steam metadata lookup failed:', err?.message || err)

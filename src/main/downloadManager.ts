@@ -31,6 +31,7 @@ import { session, BrowserWindow, app } from 'electron'
 import { notifyDownloadError } from './desktopNotifications'
 import { taskId, upsertTask } from './taskManager'
 import { findExecutableInDir } from './utils'
+import { SpaceLedger, toGigabytes, type SpaceNeed } from './diskSpace'
 
 // ============================================================================
 // DOWNLOAD QUEUE SYSTEM
@@ -81,6 +82,42 @@ function broadcastQueueStatus() {
       // ignore
     }
   })
+}
+
+const spaceLedger = new SpaceLedger()
+
+/**
+ * Keeps the ledger current and, the first time a download's size is known,
+ * warns if it will not fit. It is only a warning: what unpacks from the
+ * archives is an estimate, and the player may be about to free some space.
+ */
+function createSpaceWatch(key: string, title: string, needFor: (total: number, downloaded: number, archiveBytes?: number) => SpaceNeed) {
+  let checked = false
+  return (details?: { total?: number; downloaded?: number; archiveBytes?: number; hasMetadata?: boolean }) => {
+    const total = Number(details?.total) || 0
+    if (total <= 0 || details?.hasMetadata === false) return
+    spaceLedger.update(key, needFor(total, Number(details?.downloaded) || 0, details?.archiveBytes))
+    if (checked) return
+    checked = true
+
+    try {
+      const shortage = spaceLedger.shortage(key)
+      if (!shortage) return
+      const round = (bytes: number) => Math.round(toGigabytes(bytes) * 10) / 10
+      const payload = {
+        code: 'low-disk-space',
+        stage: shortage.stage,
+        title,
+        path: shortage.path,
+        requiredGb: round(shortage.requiredBytes),
+        freeGb: round(shortage.freeBytes)
+      }
+      console.warn('[DownloadManager] Not enough disk space:', payload)
+      for (const window of BrowserWindow.getAllWindows()) window.webContents.send('download-warning', payload)
+    } catch (err) {
+      console.warn('[DownloadManager] Could not check free disk space:', err)
+    }
+  }
 }
 
 // Broadcast download progress to all windows (used by resume/rehydrate flows).
@@ -354,6 +391,7 @@ async function processQueue() {
 
 // Execute a single download
 async function executeDownload(queued: QueuedDownload) {
+  const spaceKey = queued.options.torrentMagnet || queued.options.downloadUrl || queued.id
   try {
     console.log('[DownloadQueue] Starting download:', queued.options.gameTitle)
     const result = await startGameDownloadInternal(queued.options, queued.onProgress)
@@ -362,6 +400,7 @@ async function executeDownload(queued: QueuedDownload) {
     console.error('[DownloadQueue] Download failed:', err)
     queued.reject(err)
   } finally {
+    spaceLedger.release(spaceKey)
     activeDownloads.delete(queued.id)
     broadcastQueueStatus()
     // Process next in queue
@@ -530,7 +569,7 @@ type DownloadRow = {
   status?: string | null
 }
 
-function resolveDefaultGamesPath(): string {
+export function resolveGamesRoot(): string {
   const configured = String(getSetting('games_path') || '').trim()
   if (configured) return path.isAbsolute(configured) ? configured : path.resolve(process.cwd(), configured)
 
@@ -546,10 +585,6 @@ function resolveDefaultGamesPath(): string {
 
   if (home) return path.join(home, 'Games', 'VoidLauncher')
   return path.join(process.cwd(), 'games')
-}
-
-export function resolveDownloadRoot(): string {
-  return resolveDefaultDownloadPath()
 }
 
 function resolveDefaultDownloadPath(): string {
@@ -1001,7 +1036,7 @@ async function startGameDownloadInternal(
 
   // Downloads and games are configurable via settings.
   const downloadsPath = resolveDefaultDownloadPath()
-  const gamesPath = resolveDefaultGamesPath()
+  const gamesPath = resolveGamesRoot()
   fs.mkdirSync(downloadsPath, { recursive: true })
   fs.mkdirSync(gamesPath, { recursive: true })
 
@@ -1113,8 +1148,14 @@ fs.mkdirSync(downloadDestPath, { recursive: true })
       let lastDbProgressWriteAt = 0
       let lastDbProgressValue = -1
       let infoHashSaved = false
+      // Torrents go straight to the games folder and are unpacked in place.
+      const watchSpace = createSpaceWatch(url, gameTitle, (total, downloaded, archiveBytes) => ({
+        download: { path: installPath, bytes: Math.max(0, total - downloaded) },
+        extract: { path: installPath, bytes: archiveBytes ?? total }
+      }))
       await downloadTorrent(torrentPath, installPath, (progress, details) => {
         lastDetails = details
+        watchSpace(details)
         // Save infoHash once (it can repeat on every tick)
         if (!infoHashSaved && details?.infoHash) {
           infoHashSaved = true
@@ -1161,7 +1202,12 @@ fs.mkdirSync(downloadDestPath, { recursive: true })
     } else {
       // HTTP download - save to downloads folder
       console.log('[DownloadManager] Starting HTTP download to:', downloadFilePath)
+      const watchSpace = createSpaceWatch(url, gameTitle, (total, downloaded) => ({
+        download: { path: downloadDestPath, bytes: Math.max(0, total - downloaded) },
+        extract: { path: installPath, bytes: autoExtract ? total : 0 }
+      }))
       await downloadFile(url, downloadFilePath, (progress, details) => {
+        watchSpace(details)
         updateDownloadProgress(
           Number(downloadId),
           progress,

@@ -1,9 +1,11 @@
 import React, { useRef, useEffect, useState } from 'react'
 import { createPortal } from 'react-dom'
-import { Play, Trash2, RefreshCw, Folder, Library, AlertCircle, Settings, Download, Square, FileText, Trophy, Star, MoreVertical, Cloud } from 'lucide-react'
+import { Play, Trash2, RefreshCw, Folder, Library, AlertCircle, Settings, Download, Square, FileText, Trophy, Star, MoreVertical, Cloud, LayoutGrid } from 'lucide-react'
 import type { Game, LaunchState, PrefixJobState, SaveSyncJobState, AchievementProgress, UpdatingGameState, UpdateQueueState } from './types'
 import { hasUpdate } from './useFilteredGames'
 import { useI18n } from '../../i18n'
+import { ipcErrorText } from '../../../shared/ipcErrors'
+import { useToast } from '../ToastHost'
 
 export interface GameCardProps {
   game: Game
@@ -39,7 +41,9 @@ function usageSummary(
   if (minutes >= 60) parts.push(t('library.card.playtimeHours', { hours: Math.round(minutes / 60) }))
   else if (minutes > 0) parts.push(t('library.card.playtimeMinutes', { minutes }))
 
-  const played = game.last_played ? new Date(game.last_played) : null
+  // SQLite writes UTC without saying so, which Date would take for local time.
+  const lastPlayed = String(game.last_played || '')
+  const played = lastPlayed ? new Date(/^\d{4}-\d\d-\d\d \d\d:\d\d:\d\d$/.test(lastPlayed) ? `${lastPlayed.replace(' ', 'T')}Z` : lastPlayed) : null
   if (played && !Number.isNaN(played.getTime())) {
     const days = Math.floor((Date.now() - played.getTime()) / 86400000)
     if (days <= 0) parts.push(t('library.card.lastPlayedToday'))
@@ -74,6 +78,9 @@ export function GameCard({
 }: GameCardProps) {
   const { t } = useI18n()
   const usage = usageSummary(game, t)
+  const toast = useToast()
+  // Unknown until the menu has been opened once, and for good where shortcuts are not supported.
+  const [hasShortcut, setHasShortcut] = useState<boolean | null>(null)
   const menuButtonRef = useRef<HTMLButtonElement>(null)
   const [menuPosition, setMenuPosition] = useState<{ bottom: number; left: number } | null>(null)
 
@@ -83,7 +90,7 @@ export function GameCard({
 
   const isPrefixing = prefixState?.status === 'starting' || prefixState?.status === 'progress'
   const isLaunching = launchState?.status === 'starting' || launchState?.status === 'running'
-  const isError = launchState?.status === 'error' || (launchState?.status === 'exited' && launchState?.code != null && Number(launchState.code) !== 0)
+  const isError = launchState?.status === 'error' || Boolean(launchState?.failureAnalysis) || (launchState?.status === 'exited' && launchState?.code != null && Number(launchState.code) !== 0)
   const isSyncing = syncState?.status === 'syncing'
   const canOpenLogs = Boolean(launchState?.protonLogPath || launchState?.stderrTail || isLaunching || isError)
 
@@ -98,8 +105,31 @@ export function GameCard({
         : isLaunching
           ? (launchState?.message || (launchState?.status === 'running' ? t('library.card.running') : t('library.launch.starting')))
           : isError
-            ? (launchState?.code != null ? t('library.card.launchFailedWithCode', { code: launchState.code }) : t('library.card.launchFailed'))
+            ? (launchState?.failureAnalysis
+                ? t('library.card.launchProblemDetected')
+                : launchState?.code != null ? t('library.card.launchFailedWithCode', { code: launchState.code }) : t('library.card.launchFailed'))
             : ''
+
+  useEffect(() => {
+    if (!isActionMenuOpen) return
+    let disposed = false
+    window.electronAPI.getGameShortcutStatus?.(game.url).then((res) => {
+      if (!disposed && res?.success && res.supported) setHasShortcut(Boolean(res.exists))
+    }).catch(() => {})
+    return () => { disposed = true }
+  }, [isActionMenuOpen, game.url])
+
+  const toggleShortcut = async () => {
+    const enabled = !hasShortcut
+    try {
+      const res = await window.electronAPI.setGameShortcut(game.url, enabled)
+      if (!res?.success) throw new Error(ipcErrorText(t, res))
+      setHasShortcut(enabled)
+      toast.success(t(enabled ? 'library.shortcut.created' : 'library.shortcut.removed', { title: game.title }))
+    } catch (err: any) {
+      toast.error(t('library.shortcut.failed'), err?.message || undefined)
+    }
+  }
 
   // Update menu position when opened
   useEffect(() => {
@@ -265,6 +295,13 @@ export function GameCard({
                   <Star size={16} fill={isFavorite ? 'currentColor' : 'none'} />
                   <span>{isFavorite ? t('library.card.removeFavorite') : t('library.card.addFavorite')}</span>
                 </button>
+
+                {hasShortcut !== null && !!game.install_path && (
+                  <button className="action-menu-item" onClick={() => { onCloseActionMenu(); void toggleShortcut() }}>
+                    <LayoutGrid size={16} />
+                    <span>{t(hasShortcut ? 'library.shortcut.remove' : 'library.shortcut.create')}</span>
+                  </button>
+                )}
 
                 {!!game.install_path && (
                   <button className="action-menu-item" onClick={() => { onCloseActionMenu(); onOpenFolder() }}>

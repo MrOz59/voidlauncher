@@ -1,5 +1,5 @@
 import React, { useState, useEffect, useMemo, useRef } from 'react'
-import { AlertCircle, Bell, Folder, Download, HardDrive, RefreshCw, Gamepad2, Cloud, Globe, Info, Settings2, ChevronDown, Trash2, Key, Link, Monitor, FolderPlus, Check, X, CloudOff, Minimize2, Terminal, Shield, ExternalLink, Heart } from 'lucide-react'
+import { AlertCircle, Bell, Folder, Download, HardDrive, RefreshCw, Gamepad2, Cloud, Globe, Info, Settings2, ChevronDown, Trash2, Key, Link, Monitor, FolderPlus, Check, X, CloudOff, Minimize2, Terminal, Shield, ExternalLink, Heart, LayoutGrid } from 'lucide-react'
 import { useI18n, type SupportedLanguage } from '../i18n'
 import { useToast } from './ToastHost'
 import { ipcErrorText } from '../../shared/ipcErrors'
@@ -12,6 +12,9 @@ interface Settings {
   autoExtract: boolean
   autoUpdate: boolean
   parallelDownloads: number
+  /** KB/s, 0 for no limit. */
+  downloadLimitKbps: number
+  uploadLimitKbps: number
   steamWebApiKey?: string
   achievementSchemaBaseUrl?: string
   protonDefaultRuntimePath: string
@@ -20,6 +23,7 @@ interface Settings {
   lanControllerUrl?: string
   cloudSavesEnabled: boolean
   minimizeToTray: boolean
+  autoGameShortcuts: boolean
   notificationsEnabled: boolean
 }
 
@@ -80,6 +84,8 @@ function settingsSnapshot(settings: Settings) {
     autoExtract: !!settings.autoExtract,
     autoUpdate: !!settings.autoUpdate,
     parallelDownloads: Math.max(1, Math.min(10, Number(settings.parallelDownloads) || 3)),
+    downloadLimitKbps: Math.max(0, Number(settings.downloadLimitKbps) || 0),
+    uploadLimitKbps: Math.max(0, Number(settings.uploadLimitKbps) || 0),
     steamWebApiKey: String(settings.steamWebApiKey || '').trim(),
     achievementSchemaBaseUrl: String(settings.achievementSchemaBaseUrl || '').trim(),
     protonDefaultRuntimePath: String(settings.protonDefaultRuntimePath || '').trim(),
@@ -88,6 +94,7 @@ function settingsSnapshot(settings: Settings) {
     lanControllerUrl: String(settings.lanControllerUrl || '').trim(),
     cloudSavesEnabled: !!settings.cloudSavesEnabled,
     minimizeToTray: !!settings.minimizeToTray,
+    autoGameShortcuts: !!settings.autoGameShortcuts,
     notificationsEnabled: !!settings.notificationsEnabled
   })
 }
@@ -111,6 +118,8 @@ export default function SettingsTab({ onDirtyChange }: SettingsTabProps = {}) {
     autoExtract: true,
     autoUpdate: false,
     parallelDownloads: 3,
+    downloadLimitKbps: 0,
+    uploadLimitKbps: 0,
     steamWebApiKey: '',
     achievementSchemaBaseUrl: '',
     protonDefaultRuntimePath: '',
@@ -119,6 +128,7 @@ export default function SettingsTab({ onDirtyChange }: SettingsTabProps = {}) {
     lanControllerUrl: 'https://vpn.mroz.dev.br',
     cloudSavesEnabled: true,
     minimizeToTray: false,
+    autoGameShortcuts: false,
     notificationsEnabled: true,
   })
 
@@ -590,6 +600,31 @@ export default function SettingsTab({ onDirtyChange }: SettingsTabProps = {}) {
             </div>
           </div>
 
+          {(platformInfo.platform === 'linux' || platformInfo.platform === 'win32') && (
+            <div className="settings-card-item">
+              <div className="settings-card-info">
+                <div className="settings-card-title">
+                  <LayoutGrid size={16} />
+                  {t('settings.autoShortcuts.title')}
+                </div>
+                <div className="settings-card-description">
+                  {t('settings.autoShortcuts.description')}
+                </div>
+              </div>
+              <div className="settings-card-control">
+                <label className="settings-toggle">
+                  <input
+                    type="checkbox"
+                    aria-label={t('settings.autoShortcuts.title')}
+                    checked={settings.autoGameShortcuts === true}
+                    onChange={(e) => setSettings({ ...settings, autoGameShortcuts: e.target.checked })}
+                  />
+                  <span className="settings-toggle-slider"></span>
+                </label>
+              </div>
+            </div>
+          )}
+
           <div className="settings-card-item">
             <div className="settings-card-info">
               <div className="settings-card-title">
@@ -736,6 +771,33 @@ export default function SettingsTab({ onDirtyChange }: SettingsTabProps = {}) {
               />
             </div>
           </div>
+
+          {(['downloadLimitKbps', 'uploadLimitKbps'] as const).map((key) => (
+            <div className="settings-card-item" key={key}>
+              <div className="settings-card-info">
+                <div className="settings-card-title">{t(`settings.downloads.${key}`)}</div>
+                <div className="settings-card-description">
+                  {settings[key] > 0
+                    ? t('settings.downloads.limitCurrent', { speed: (settings[key] / 1024).toFixed(2) })
+                    : t('settings.downloads.limitNone')}
+                </div>
+              </div>
+              <div className="settings-card-control">
+                <input
+                  type="number"
+                  className="settings-input settings-input-sm"
+                  min="0"
+                  step="256"
+                  aria-label={t(`settings.downloads.${key}`)}
+                  value={settings[key]}
+                  onChange={(e) => {
+                    const n = parseInt(e.target.value, 10)
+                    setSettings({ ...settings, [key]: Number.isFinite(n) ? Math.max(0, n) : 0 })
+                  }}
+                />
+              </div>
+            </div>
+          ))}
         </div>
       </div>
 

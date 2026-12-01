@@ -7,12 +7,34 @@
  */
 import { type IpcMainInvokeEvent } from 'electron'
 import { trustedIpcMain as ipcMain } from './trustedIpc'
+import { resolveGamesRoot } from '../downloadManager'
 import { captureStoreFixture, clearStoreCache, getStoreGame, getStoreListing } from '../store/catalog'
 import { getStoreGameComments, postStoreGameComment } from '../store/comments'
+import { evaluateHardwareCompatibility } from '../store/hardwareCompatibility'
+import { getHardwareProfile } from '../store/hardwareProfile'
 import { clearStoreImageCache } from '../store/imageProxy'
 import { clearStoreInstructionTranslationCache, translateStoreInstructions } from '../store/instructionTranslation'
 import { getStoreGameMetadata } from '../store/metadata'
 import type { IpcContext, IpcHandlerRegistrar } from './types'
+import type { GameRequirements, RequirementRow } from '../../shared/hardwareCompatibility'
+
+function sanitizedRequirementRows(value: unknown): RequirementRow[] | undefined {
+  if (!Array.isArray(value)) return undefined
+  const rows = value.slice(0, 12).flatMap((row: any) => {
+    const requirement = String(row?.value || '').trim().slice(0, 200)
+    if (!requirement) return []
+    const label = String(row?.label || '').trim().slice(0, 60)
+    return [{ ...(label ? { label } : {}), value: requirement }]
+  })
+  return rows.length ? rows : undefined
+}
+
+function sanitizedRequirements(value: unknown): GameRequirements {
+  const input = value && typeof value === 'object' ? value as any : {}
+  const minimum = sanitizedRequirementRows(input.minimum)
+  const recommended = sanitizedRequirementRows(input.recommended)
+  return { ...(minimum ? { minimum } : {}), ...(recommended ? { recommended } : {}) }
+}
 
 export const registerStoreHandlers: IpcHandlerRegistrar = (_ctx: IpcContext) => {
   ipcMain.handle(
@@ -125,6 +147,23 @@ export const registerStoreHandlers: IpcHandlerRegistrar = (_ctx: IpcContext) => 
       } catch (err: any) {
         console.warn('[Store] Metadata failed:', err?.message || err)
         return { success: false, error: err?.message || String(err), errorCode: 'store-metadata-failed' }
+      }
+    }
+  )
+
+  ipcMain.handle(
+    'store-check-hardware-compatibility',
+    async (_event: IpcMainInvokeEvent, payload: { requirements?: GameRequirements }) => {
+      try {
+        const requirements = sanitizedRequirements(payload?.requirements)
+        if (!requirements.minimum && !requirements.recommended) {
+          return { success: false, error: 'No comparable requirements', errorCode: 'requirements-missing' }
+        }
+        const profile = await getHardwareProfile(resolveGamesRoot())
+        return { success: true, compatibility: evaluateHardwareCompatibility(requirements, profile) }
+      } catch (err: any) {
+        console.warn('[Store] Hardware compatibility check failed:', err?.message || err)
+        return { success: false, error: err?.message || String(err), errorCode: 'hardware-check-failed' }
       }
     }
   )

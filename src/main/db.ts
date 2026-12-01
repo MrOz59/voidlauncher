@@ -550,7 +550,7 @@ export function updateGamePlayTime(url: string, playTimeMinutes: number) {
     const stmt = dbInstance.prepare(`
       UPDATE games
       SET last_played = datetime('now'),
-          play_time = play_time + ?
+          play_time = COALESCE(play_time, 0) + ?
       WHERE url = ?
     `)
     stmt.run(playTimeMinutes, url)

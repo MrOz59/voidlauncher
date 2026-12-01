@@ -8,6 +8,7 @@ import { FixEditorModal } from './FixEditorModal'
 import { FixInputsModal } from './FixInputsModal'
 import { FixDownloadsModal } from './FixDownloadsModal'
 import { GameSavesTab } from './GameSavesTab'
+import { useSupportExport } from './useSupportExport'
 import { extractFixInputValues } from '../../../shared/fixInputs'
 import { fixDownloadHost } from '../../../shared/fixDownloads'
 import { currentFixOs, fixAppliesToOs } from '../../../shared/fixOs'
@@ -1620,6 +1621,7 @@ function DiagnosticsTab(props: ConfigModalProps) {
   const [error, setError] = useState<string | null>(null)
   const [repairResult, setRepairResult] = useState<any[] | null>(null)
   const [diagnostics, setDiagnostics] = useState<any | null>(null)
+  const { exporting: exportingSupport, message: supportMessage, exportReport } = useSupportExport(game.url)
 
   const loadDiagnostics = React.useCallback(async () => {
     setLoading(true)
@@ -1700,6 +1702,9 @@ function DiagnosticsTab(props: ConfigModalProps) {
           <button className="config-section-action" onClick={copyJson} disabled={!diagnostics} title={t('library.configModal.diagnostics.copyJson')} aria-label={t('library.configModal.diagnostics.copyJson')}>
             <Copy size={14} />
           </button>
+          <button className="config-section-action" onClick={exportReport} disabled={exportingSupport} title={t('library.support.export')} aria-label={t('library.support.export')}>
+            {exportingSupport ? <RefreshCw size={14} className="of-spin" /> : <Download size={14} />}
+          </button>
         </div>
         <div className="config-section-content">
           {error ? (
@@ -1708,6 +1713,8 @@ function DiagnosticsTab(props: ConfigModalProps) {
               <span>{error}</span>
             </div>
           ) : null}
+
+          {supportMessage ? <div className={`support-export-message is-${supportMessage.tone}`} role="status">{supportMessage.text}</div> : null}
 
           {!diagnostics && !error ? (
             <div className="config-progress">
@@ -1725,6 +1732,17 @@ function DiagnosticsTab(props: ConfigModalProps) {
                     <strong>{value}</strong>
                   </div>
                 ))}
+              </div>
+
+              <div className="diagnostic-support-panel">
+                <div>
+                  <strong>{t('library.support.panelTitle')}</strong>
+                  <span>{t('library.support.panelDescription')}</span>
+                </div>
+                <button className="config-btn" onClick={exportReport} disabled={exportingSupport}>
+                  {exportingSupport ? <RefreshCw size={14} className="of-spin" /> : <Download size={14} />}
+                  {exportingSupport ? t('library.support.exporting') : t('library.support.export')}
+                </button>
               </div>
 
               {repairActions.length > 0 ? (

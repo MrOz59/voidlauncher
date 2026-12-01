@@ -10,6 +10,7 @@ Note: Requires python bindings for libtorrent (rasterbar).
 import json
 import os
 import platform
+import re
 import sys
 import traceback
 
@@ -213,7 +214,22 @@ try:
 except Exception:
     pass
 
+
+def set_limits(download, upload):
+    # Bytes per second; 0 removes the limit.
+    def rate(value):
+        try:
+            return max(0, min(int(value or 0), 2 ** 31 - 1))
+        except Exception:
+            return 0
+
+    limits = {"download_rate_limit": rate(download), "upload_rate_limit": rate(upload)}
+    _apply_settings_safe(limits)
+    return limits
+
+
 handles = {}  # info_hash -> torrent_handle
+archive_sizes = {}  # info_hash -> bytes of the selected files that will be unpacked
 
 
 def _info_hash_str(h):
@@ -398,6 +414,8 @@ def _select_update_files_if_available(atp, ti, mode):
 
 
 def _apply_update_file_priorities(handle, mode):
+    # The selection decides which archives count.
+    archive_sizes.pop(_handle_info_hash(handle), None)
     if str(mode or "").lower() != "updates":
         return {"selected": False, "wanted": 0, "total": 0}
 
@@ -535,6 +553,32 @@ def add_torrent(source, save_path, mode=None):
     return ih
 
 
+ARCHIVE_NAME = re.compile(r"\.(?:zip|rar|7z|r\d{2}|z\d{2}|(?:7z|zip|rar)\.\d{3}|\d{3})$", re.IGNORECASE)
+
+
+def _archive_bytes(handle, info_hash):
+    # How much of the selected download is archives, so the launcher can tell
+    # whether what comes out of them will fit too. None until metadata arrives.
+    if info_hash in archive_sizes:
+        return archive_sizes[info_hash]
+    try:
+        info = handle.torrent_file()
+        if info is None:
+            return None
+        files = info.files()
+        priorities = list(handle.get_file_priorities())
+        total = 0
+        for index in range(files.num_files()):
+            if index < len(priorities) and int(priorities[index]) == 0:
+                continue
+            if ARCHIVE_NAME.search(files.file_path(index)):
+                total += int(files.file_size(index))
+        archive_sizes[info_hash] = total
+        return total
+    except Exception:
+        return None
+
+
 def _get_handle(torrent_id):
     if not torrent_id:
         raise _rpc_error("torrentId required", "INVALID_TORRENT_ID")
@@ -575,6 +619,7 @@ def remove_torrent(torrent_id, delete_files=False):
         del handles[torrent_id]
     except Exception:
         pass
+    archive_sizes.pop(torrent_id, None)
     return True
 
 
@@ -692,6 +737,7 @@ def status_torrent(torrent_id):
         "name": name or None,
         "savePath": getattr(s, "save_path", None) or None,
         "freeBytes": _free_bytes(getattr(s, "save_path", None) or "."),
+        "archiveBytes": _archive_bytes(h, ih) if has_metadata else None,
     }
 
 
@@ -721,6 +767,7 @@ METHODS = {
     "resume": lambda params: resume_torrent(params.get("torrentId")),
     "remove": lambda params: remove_torrent(params.get("torrentId"), bool(params.get("deleteFiles", False))),
     "status": lambda params: status_torrent(params.get("torrentId")),
+    "set_limits": lambda params: set_limits(params.get("download"), params.get("upload")),
 }
 
 

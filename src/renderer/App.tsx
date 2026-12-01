@@ -38,6 +38,7 @@ export default function App() {
   const [isLoggedIn, setIsLoggedIn] = useState(false)
   const [hasDownloadActivity, setHasDownloadActivity] = useState(false)
   const [storeTargetUrl, setStoreTargetUrl] = useState<string | null>(null)
+  const [launchRequestUrl, setLaunchRequestUrl] = useState<string | null>(null)
   const [loginOverlayOpen, setLoginOverlayOpen] = useState(false)
   const [storeWebviewResetKey, setStoreWebviewResetKey] = useState(0)
   const [sidebarCollapsed, setSidebarCollapsed] = useState(false)
@@ -187,7 +188,12 @@ export default function App() {
           />
         )
       case 'library':
-        return <LibraryTab />
+        return (
+          <LibraryTab
+            launchRequestUrl={launchRequestUrl}
+            onLaunchRequestHandled={() => setLaunchRequestUrl(null)}
+          />
+        )
       case 'store-next':
         return (
           <StoreNextTab
@@ -239,11 +245,35 @@ export default function App() {
   useEffect(() => {
     const off = window.electronAPI.onDownloadWarning?.((data) => {
       if (data?.code !== 'low-disk-space') return
-      toast.error(t('downloads.warning.lowDiskSpace', {
-        free: String(data.freeGb ?? '?'),
-        threshold: String(data.thresholdGb ?? '?')
-      }))
+      toast.error(
+        t('downloads.warning.lowDiskSpaceTitle', { title: data.title || t('downloads.gameFallback') }),
+        t(`downloads.warning.lowDiskSpace.${data.stage === 'extract' ? 'extract' : 'download'}`, {
+          required: String(data.requiredGb ?? '?'),
+          free: String(data.freeGb ?? '?'),
+          path: data.path || ''
+        })
+      )
     })
+    return () => { off?.() }
+  }, [t, toast])
+
+  // A game opened from a shortcut. Asked for on mount too: on a cold start the
+  // request was made before there was anyone here to receive it.
+  useEffect(() => {
+    const takeRequest = async () => {
+      const request = await window.electronAPI.takeLaunchRequest?.()
+      if (!request) return
+      if (request.status === 'missing') {
+        toast.error(t('library.shortcut.gameMissing'))
+      } else if (request.status === 'running') {
+        toast.info(t('library.shortcut.alreadyRunning', { title: request.title }))
+      } else if (canLeaveSettingsRef.current('library')) {
+        setActiveTab('library')
+        setLaunchRequestUrl(request.gameUrl)
+      }
+    }
+    const off = window.electronAPI.onLaunchRequested?.(() => { void takeRequest() })
+    void takeRequest()
     return () => { off?.() }
   }, [t, toast])
 

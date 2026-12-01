@@ -15,6 +15,7 @@ export { registerLaunchHandlers } from './launchHandlers'
 export { registerTaskHandlers } from './taskHandlers'
 export { registerToolsHandlers } from './toolsHandlers'
 export { registerStoreHandlers } from './storeHandlers'
+export { registerShortcutHandlers } from './shortcutHandlers'
 
 import type { IpcContext } from './types'
 import { registerDriveHandlers } from './driveHandlers'
@@ -30,6 +31,7 @@ import { registerLaunchHandlers } from './launchHandlers'
 import { registerTaskHandlers } from './taskHandlers'
 import { registerToolsHandlers } from './toolsHandlers'
 import { registerStoreHandlers } from './storeHandlers'
+import { registerShortcutHandlers } from './shortcutHandlers'
 
 /**
  * Register all IPC handlers
@@ -49,4 +51,5 @@ export function registerAllIpcHandlers(context: IpcContext): void {
   registerTaskHandlers(context)
   registerToolsHandlers(context)
   registerStoreHandlers(context)
+  registerShortcutHandlers(context)
 }

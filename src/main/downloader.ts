@@ -3,6 +3,7 @@ import path from 'path'
 import axios from 'axios'
 import * as cheerio from 'cheerio'
 import { isAllowedTorrentUrl } from '../shared/allowedHosts'
+import { httpDownloadLimiter } from './bandwidth'
 
 export {
   downloadTorrent,
@@ -12,6 +13,7 @@ export {
   isTorrentActive,
   getActiveTorrentIds,
   getActiveTorrentSnapshots,
+  setTorrentSpeedLimits,
   type TorrentProgress
 } from './torrentLibtorrentRpc'
 
@@ -51,7 +53,9 @@ export async function downloadFile(
     let loaded = 0
     let lastEmitAt = 0
 
-    res.data.on('data', (chunk: any) => {
+    // Counted after the limiter: what matters is what has been let through.
+    const limited = httpDownloadLimiter.stream()
+    limited.on('data', (chunk: any) => {
       loaded += chunk.length
       if (!onProgress || total <= 0) return
 
@@ -75,7 +79,8 @@ export async function downloadFile(
       })
       writer?.on('finish', resolve)
       writer?.on('error', reject)
-      res.data.pipe(writer as fs.WriteStream)
+      limited.on('error', reject)
+      res.data.pipe(limited).pipe(writer as fs.WriteStream)
     })
 
     // Do not promote a truncated .part to a complete archive.

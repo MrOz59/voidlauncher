@@ -2560,6 +2560,84 @@ body {
   flex-direction: column;
 }
 
+.launch-failure-modal {
+  width: min(680px, 100%);
+  border-color: rgba(245, 158, 11, 0.32);
+}
+
+.launch-failure-header {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr) auto;
+  align-items: start;
+  gap: 14px;
+}
+
+.launch-failure-header h3 { margin: 3px 0 6px; color: #f9fafb; }
+.launch-failure-header p:last-child { margin: 0; color: #aeb6c3; font-size: 13px; line-height: 1.5; }
+.launch-failure-icon {
+  width: 46px;
+  height: 46px;
+  border-radius: 13px;
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  color: #fbbf24;
+  background: rgba(245, 158, 11, 0.12);
+  border: 1px solid rgba(245, 158, 11, 0.3);
+}
+
+.launch-failure-findings { display: flex; flex-direction: column; gap: 9px; }
+.launch-failure-finding {
+  display: grid;
+  grid-template-columns: auto minmax(0, 1fr);
+  gap: 10px;
+  padding: 12px 13px;
+  border-radius: 11px;
+  border: 1px solid rgba(245, 158, 11, 0.24);
+  background: rgba(245, 158, 11, 0.07);
+  color: #fbbf24;
+}
+.launch-failure-finding--error { border-color: rgba(248, 113, 113, 0.28); background: rgba(239, 68, 68, 0.07); color: #f87171; }
+.launch-failure-finding strong { display: block; color: #f3f4f6; font-size: 13px; }
+.launch-failure-finding p { margin: 4px 0 0; color: #c4cad4; font-size: 12px; line-height: 1.5; }
+.launch-failure-finding code {
+  display: block;
+  margin-top: 8px;
+  padding: 7px 9px;
+  border-radius: 7px;
+  overflow-wrap: anywhere;
+  color: #b9c2d0;
+  background: rgba(0, 0, 0, 0.28);
+  font-size: 11px;
+}
+.launch-failure-disclaimer { margin: 0; color: #8f98a8; font-size: 11px; line-height: 1.5; }
+.launch-failure-actions { display: flex; justify-content: flex-end; gap: 9px; flex-wrap: wrap; }
+.launch-failure-actions .btn { display: inline-flex; align-items: center; gap: 7px; }
+.support-export-message {
+  padding: 9px 11px;
+  border: 1px solid rgba(34, 197, 94, 0.25);
+  border-radius: 9px;
+  background: rgba(34, 197, 94, 0.08);
+  color: #bbf7d0;
+  font-size: 12px;
+}
+.support-export-message.is-error { border-color: rgba(248, 113, 113, 0.28); background: rgba(239, 68, 68, 0.08); color: #fecaca; }
+
+.diagnostic-support-panel {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 14px;
+  padding: 12px 13px;
+  border: 1px solid rgba(96, 165, 250, 0.22);
+  border-radius: 10px;
+  background: rgba(59, 130, 246, 0.07);
+}
+.diagnostic-support-panel > div { min-width: 0; }
+.diagnostic-support-panel strong { display: block; color: #e5e7eb; font-size: 13px; }
+.diagnostic-support-panel span { display: block; margin-top: 4px; color: #9ca3af; font-size: 11px; line-height: 1.45; }
+.diagnostic-support-panel .config-btn { flex: 0 0 auto; display: inline-flex; align-items: center; gap: 7px; }
+
 .config-modal-body {
   padding: 20px;
   display: flex;
@@ -6257,14 +6335,51 @@ textarea:focus-visible,
 
 /* ── What the machine needs, from the game's Steam page ──────────────────── */
 
+.store-next-valve-compatibility-block { margin-top: 22px; }
+.store-next-valve-compatibility { display: flex; align-items: flex-start; gap: 11px; padding: 13px 15px; border: 1px solid var(--border); border-radius: 12px; background: #15161b; }
+.store-next-valve-compatibility > svg { flex: 0 0 auto; margin-top: 2px; }
+.store-next-valve-compatibility > div { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.store-next-valve-compatibility-target { color: var(--muted-2); font-size: 9.5px; font-weight: 700; letter-spacing: 0.07em; text-transform: uppercase; }
+.store-next-valve-compatibility strong { color: #e5e7eb; font-size: 13px; }
+.store-next-valve-compatibility > div > span:last-child { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.store-next-valve-compatibility.is-verified { border-color: rgba(74, 222, 128, 0.28); background: rgba(20, 83, 45, 0.13); }
+.store-next-valve-compatibility.is-verified > svg { color: #4ade80; }
+.store-next-valve-compatibility.is-playable { border-color: rgba(250, 204, 21, 0.28); background: rgba(113, 63, 18, 0.13); }
+.store-next-valve-compatibility.is-playable > svg { color: #facc15; }
+.store-next-valve-compatibility.is-unsupported { border-color: rgba(248, 113, 113, 0.3); background: rgba(127, 29, 29, 0.14); }
+.store-next-valve-compatibility.is-unsupported > svg { color: #f87171; }
+.store-next-valve-compatibility.is-unknown > svg { color: #a78bfa; }
+.store-next-valve-compatibility-block .store-next-source { margin-top: 8px; }
 .store-next-requirements-block { margin-top: 22px; }
+.store-next-compatibility { display: flex; flex-direction: column; gap: 10px; margin-bottom: 12px; padding: 13px 15px; border: 1px solid var(--border); border-radius: 12px; background: #15161b; }
+.store-next-compatibility-summary { display: flex; align-items: flex-start; gap: 10px; color: var(--muted); }
+.store-next-compatibility-summary > svg { flex: 0 0 auto; margin-top: 1px; }
+.store-next-compatibility-summary > div { display: flex; min-width: 0; flex-direction: column; gap: 2px; }
+.store-next-compatibility-summary strong { color: #e5e7eb; font-size: 13px; }
+.store-next-compatibility-summary span { color: var(--muted); font-size: 11.5px; line-height: 1.45; }
+.store-next-compatibility.is-recommended { border-color: rgba(74, 222, 128, 0.28); background: rgba(20, 83, 45, 0.13); }
+.store-next-compatibility.is-recommended .store-next-compatibility-summary > svg { color: #4ade80; }
+.store-next-compatibility.is-minimum { border-color: rgba(250, 204, 21, 0.28); background: rgba(113, 63, 18, 0.13); }
+.store-next-compatibility.is-minimum .store-next-compatibility-summary > svg { color: #facc15; }
+.store-next-compatibility.is-below-minimum { border-color: rgba(248, 113, 113, 0.3); background: rgba(127, 29, 29, 0.14); }
+.store-next-compatibility.is-below-minimum .store-next-compatibility-summary > svg { color: #f87171; }
+.store-next-compatibility.is-unknown .store-next-compatibility-summary > svg { color: #a78bfa; }
+.store-next-detected-hardware { display: flex; flex-wrap: wrap; gap: 6px; }
+.store-next-detected-hardware span { max-width: min(100%, 290px); overflow: hidden; padding: 4px 8px; border: 1px solid var(--border); border-radius: 999px; color: #cbd5e1; background: rgba(255, 255, 255, 0.025); font-size: 10.5px; text-overflow: ellipsis; white-space: nowrap; }
+.store-next-compatibility > .store-next-low-storage { color: #facc15; font-size: 11.5px; }
+.store-next-compatibility > p { margin: 0; color: var(--muted-2); font-size: 10.5px; line-height: 1.45; }
 .store-next-requirements { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 12px; }
 .store-next-requirements-card { min-width: 0; padding: 14px 16px; border: 1px solid var(--border); border-radius: 12px; background: #17171c; }
 .store-next-requirements-card h5 { margin: 0 0 10px; color: #c4b5fd; font-size: 10px; font-weight: 700; letter-spacing: 0.08em; text-transform: uppercase; }
 .store-next-requirements-card dl { display: flex; flex-direction: column; gap: 7px; margin: 0; }
 .store-next-requirements-card dl > div { display: grid; grid-template-columns: minmax(78px, 34%) 1fr; gap: 10px; }
 .store-next-requirements-card dt { color: var(--muted-2); font-size: 11.5px; }
-.store-next-requirements-card dd { margin: 0; overflow-wrap: anywhere; color: #d4d4dc; font-size: 12px; line-height: 1.45; }
+.store-next-requirements-card dd { display: flex; align-items: flex-start; justify-content: space-between; gap: 7px; min-width: 0; margin: 0; overflow-wrap: anywhere; color: #d4d4dc; font-size: 12px; line-height: 1.45; }
+.store-next-requirements-card dd > span:first-child { min-width: 0; }
+.store-next-requirement-check { display: inline-flex; flex: 0 0 auto; margin-top: 1px; }
+.store-next-requirement-check.is-pass { color: #4ade80; }
+.store-next-requirement-check.is-fail { color: #f87171; }
+.store-next-requirement-check.is-unknown { color: #a78bfa; }
 /* A line the publisher wrote without a label ("Requires a 64-bit processor"). */
 .store-next-requirements-card dl > div:has(> .store-next-requirement-note) { grid-template-columns: 1fr; }
 .store-next-requirement-note { color: var(--muted); font-size: 11.5px; }

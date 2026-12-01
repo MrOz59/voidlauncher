@@ -23,10 +23,12 @@ import { CloudSavesBanner } from './library/CloudSavesBanner'
 import { LibraryFilters } from './library/LibraryFilters'
 import { AchievementsModal } from './library/AchievementsModal'
 import { ProtonLogModal } from './library/ProtonLogModal'
+import { LaunchFailureModal } from './library/LaunchFailureModal'
 import { SchemaEditorModal } from './library/SchemaEditorModal'
 import { ConfigModal } from './library/ConfigModal'
 import { useI18n } from '../i18n'
 import { ipcErrorText } from '../../shared/ipcErrors'
+import type { LaunchFailureAnalysis } from '../../shared/launchDiagnostics'
 
 // Spinner and achievement styles
 const spinnerStyles = `
@@ -118,7 +120,13 @@ const tabFixStyles = `
   .config-modal .config-tabs::-webkit-scrollbar-thumb { background: rgba(255,255,255,0.16); border-radius: 999px; }
 `
 
-export default function LibraryTab() {
+type LibraryTabProps = {
+  /** A game to start as soon as the library has loaded. */
+  launchRequestUrl?: string | null
+  onLaunchRequestHandled?: () => void
+}
+
+export default function LibraryTab({ launchRequestUrl, onLaunchRequestHandled }: LibraryTabProps = {}) {
   const { t } = useI18n()
   // Core state
   const [games, setGames] = useState<Game[]>([])
@@ -146,6 +154,7 @@ export default function LibraryTab() {
   const [launchingGames, setLaunchingGames] = useState<Record<string, LaunchState>>({})
   const [prefixJobs, setPrefixJobs] = useState<Record<string, PrefixJobState>>({})
   const [protonLogViewer, setProtonLogViewer] = useState<{ gameUrl: string; title: string; logPath?: string | null } | null>(null)
+  const [launchFailure, setLaunchFailure] = useState<{ gameUrl: string; title: string; analysis: LaunchFailureAnalysis } | null>(null)
   const [protonLogState, setProtonLogState] = useState<{ text: string; loading: boolean; live: boolean; error: string | null; updatedAt?: number | null }>({
     text: '',
     loading: false,
@@ -293,6 +302,14 @@ export default function LibraryTab() {
       alert(err?.message || t('library.launch.failedGame'))
     }
   }, [t])
+
+  useEffect(() => {
+    if (!launchRequestUrl) return
+    const game = games.find(item => item.url === launchRequestUrl)
+    if (!game) return
+    onLaunchRequestHandled?.()
+    void playGame(game)
+  }, [launchRequestUrl, games, onLaunchRequestHandled, playGame])
 
   // Stop game
   const stopGame = useCallback(async (game: Game) => {
@@ -629,6 +646,7 @@ export default function LibraryTab() {
           message: data.message,
           stderrTail: data.stderrTail,
           protonLogPath: data.protonLogPath,
+          failureAnalysis: data.failureAnalysis,
           updatedAt: Date.now()
         }
       }))
@@ -639,10 +657,20 @@ export default function LibraryTab() {
         if (ok) {
           setTimeout(() => { void cloudSaves.runSaveSync(data.gameUrl, 'game_exited') }, 600)
         }
+        // Play time was just saved; the card should not wait for a reload to say so.
+        void window.electronAPI.getGames().then(res => { if (res.success) setGames(res.games || []) }).catch(() => {})
+        if (data.failureAnalysis) {
+          const game = gamesRef.current.find(item => item.url === data.gameUrl)
+          setLaunchFailure({
+            gameUrl: data.gameUrl,
+            title: game?.title || t('library.launchDiagnostics.gameFallback'),
+            analysis: data.failureAnalysis
+          })
+        }
       }
 
       // Auto-clear successful exits
-      if (data.status === 'exited' && (data.code == null || Number(data.code) === 0)) {
+      if (data.status === 'exited' && !data.failureAnalysis && (data.code == null || Number(data.code) === 0)) {
         const url = data.gameUrl
         setTimeout(() => {
           setLaunchingGames(p => {
@@ -657,7 +685,7 @@ export default function LibraryTab() {
       }
     })
     return () => { try { unsub?.() } catch {} }
-  }, [cloudSaves])
+  }, [cloudSaves, t])
 
   useEffect(() => {
     if (!protonLogViewer) return
@@ -927,6 +955,28 @@ export default function LibraryTab() {
             } catch {}
           }}
           onClose={() => setProtonLogViewer(null)}
+        />
+      )}
+
+      {launchFailure && (
+        <LaunchFailureModal
+          gameUrl={launchFailure.gameUrl}
+          title={launchFailure.title}
+          analysis={launchFailure.analysis}
+          onOpenLogs={() => {
+            const game = gamesRef.current.find(item => item.url === launchFailure.gameUrl)
+            if (!game) return
+            setLaunchFailure(null)
+            openProtonLog(game)
+          }}
+          onOpenDiagnostics={() => {
+            const game = gamesRef.current.find(item => item.url === launchFailure.gameUrl)
+            if (!game) return
+            setLaunchFailure(null)
+            openConfigModal(game)
+            gameConfig.setConfigTab('diagnostico')
+          }}
+          onClose={() => setLaunchFailure(null)}
         />
       )}
 

@@ -1,5 +1,18 @@
 import { contextBridge, ipcRenderer, type IpcRendererEvent } from 'electron'
 
+// Keep preload self-contained. Importing a type from src/shared changes
+// TypeScript's inferred rootDir and makes it emit dist-preload/main/preload.js,
+// while Electron intentionally loads dist-preload/preload.js.
+type LaunchFailureAnalysisPayload = {
+  quickFailure: true
+  durationMs: number
+  exitCode: number | null
+  signal: string | null
+  primaryCode: string
+  findings: Array<{ code: string; severity: 'error' | 'warning'; evidence?: string }>
+  analyzedAt: number
+}
+
 type DownloadProgressPayload = {
   url?: string
   magnet?: string
@@ -28,6 +41,16 @@ type GameLaunchStatusPayload = {
   message?: string
   stderrTail?: string
   protonLogPath?: string
+  failureAnalysis?: LaunchFailureAnalysisPayload
+}
+
+type DownloadWarningPayload = {
+  code: string
+  stage?: 'download' | 'extract'
+  title?: string
+  path?: string
+  requiredGb?: number
+  freeGb?: number
 }
 
 type PrefixJobStatusPayload = {
@@ -141,6 +164,10 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.invoke('store-translate-instructions', { url, instructions, language, force }),
   storeGameMetadata: (url: string, title: string, steamAppId?: string) =>
     ipcRenderer.invoke('store-game-metadata', { url, title, steamAppId }),
+  storeCheckHardwareCompatibility: (requirements: {
+    minimum?: Array<{ label?: string; value: string }>
+    recommended?: Array<{ label?: string; value: string }>
+  }) => ipcRenderer.invoke('store-check-hardware-compatibility', { requirements }),
   storeGameComments: (url: string, page?: number, force?: boolean) =>
     ipcRenderer.invoke('store-game-comments', { url, page, force }),
   storePostComment: (url: string, text: string) => ipcRenderer.invoke('store-post-comment', { url, text }),
@@ -196,6 +223,7 @@ contextBridge.exposeInMainWorld('electronAPI', {
   getGames: () => ipcRenderer.invoke('get-games'),
   getGameDiagnostics: (gameUrl: string) => ipcRenderer.invoke('get-game-diagnostics', gameUrl),
   repairGameDiagnostics: (gameUrl: string) => ipcRenderer.invoke('repair-game-diagnostics', gameUrl),
+  exportGameSupportBundle: (gameUrl: string) => ipcRenderer.invoke('export-game-support-bundle', gameUrl),
   launchGame: (gameUrl: string) => ipcRenderer.invoke('launch-game', gameUrl),
   stopGame: (gameUrl: string, force?: boolean) => ipcRenderer.invoke('stop-game', gameUrl, force),
   deleteGame: (gameUrl: string) => ipcRenderer.invoke('delete-game', gameUrl),
@@ -276,8 +304,8 @@ contextBridge.exposeInMainWorld('electronAPI', {
     return () => ipcRenderer.removeListener('download-complete', handler)
   },
 
-  onDownloadWarning: (cb: (data: { code: string; freeGb?: number; thresholdGb?: number }) => void) => {
-    const handler = (_event: IpcRendererEvent, data: { code: string; freeGb?: number; thresholdGb?: number }) => cb(data)
+  onDownloadWarning: (cb: (data: DownloadWarningPayload) => void) => {
+    const handler = (_event: IpcRendererEvent, data: DownloadWarningPayload) => cb(data)
     ipcRenderer.on('download-warning', handler)
     return () => ipcRenderer.removeListener('download-warning', handler)
   },
@@ -318,6 +346,15 @@ contextBridge.exposeInMainWorld('electronAPI', {
     ipcRenderer.on('navigate-to-tab', handler)
     return () => ipcRenderer.removeListener('navigate-to-tab', handler)
   },
+
+  takeLaunchRequest: () => ipcRenderer.invoke('take-launch-request'),
+  onLaunchRequested: (cb: () => void) => {
+    const handler = () => cb()
+    ipcRenderer.on('launch-requested', handler)
+    return () => ipcRenderer.removeListener('launch-requested', handler)
+  },
+  getGameShortcutStatus: (gameUrl: string) => ipcRenderer.invoke('game-shortcut-status', gameUrl),
+  setGameShortcut: (gameUrl: string, enabled: boolean) => ipcRenderer.invoke('set-game-shortcut', gameUrl, enabled),
 
   onNavigateToGame: (cb: (gameUrl: string) => void) => {
     const handler = (_event: IpcRendererEvent, gameUrl: string) => cb(gameUrl)
